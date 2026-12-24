@@ -1,0 +1,6 @@
+{
+  "name": "Swift Browse",
+  "description": "Clean, distraction-free Android web browser with an interactive setup guide, tabs, bookmarks, history, downloads, dark mode, and customizable default search engine.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
