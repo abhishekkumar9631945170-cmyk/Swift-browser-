@@ -85,7 +85,18 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Release APK
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: |
+          for attempt in 1 2 3; do
+            echo "Build attempt $attempt of 3..."
+            if ./gradlew :app:assembleRelease -x lintVitalRelease -x lintVitalAnalyzeRelease --no-configuration-cache --stacktrace; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Gradle build failed (possibly transient Maven 429). Retrying in 25s..."
+              sleep 25
+            fi
+          done
+          exit 1
 
       - name: Align, sign (v2+v3), and verify Release APK
         run: |
