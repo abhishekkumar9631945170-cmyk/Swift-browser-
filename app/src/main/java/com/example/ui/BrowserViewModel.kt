@@ -525,8 +525,13 @@ class BrowserViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Swift AI failed", e)
-                val message = e.localizedMessage?.takeIf { it.isNotBlank() }
-                    ?: "Could not fetch an answer right now. Please try again."
+                val rawMessage = e.localizedMessage.orEmpty()
+                val message = when {
+                    rawMessage.contains("Default FirebaseApp is not initialized", ignoreCase = true) ->
+                        "Swift AI is not configured in this build yet (Firebase google-services.json is missing)."
+                    rawMessage.isNotBlank() -> rawMessage
+                    else -> "Could not fetch an answer right now. Please try again."
+                }
                 updateAnswerError(placeholderMsg.id, message)
             }
         }

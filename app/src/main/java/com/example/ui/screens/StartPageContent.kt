@@ -85,7 +85,9 @@ import com.example.data.local.BookmarkEntity
 import com.example.data.looksLikeQuestion
 import com.example.ui.components.LanguageChipButton
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.SiteLogoBadge
 import com.example.ui.components.SwiftBrandMark
+import com.example.data.buildMonogram
 
 @Composable
 fun StartPageContent(
@@ -554,26 +556,14 @@ fun StartPageContent(
                             .testTag("start_pinned_app_${app.id}"),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            tonalElevation = 1.dp,
-                            modifier = Modifier.size(52.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(app.color.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = app.monogram,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = app.color,
-                                )
-                            }
-                        }
+                        SiteLogoBadge(
+                            url = app.url,
+                            monogram = app.monogram,
+                            accentColor = app.color,
+                            size = 52.dp,
+                            cornerRadius = 16.dp,
+                            contentDescription = app.name,
+                        )
                         Spacer(Modifier.height(5.dp))
                         Text(
                             text = app.name,
@@ -853,26 +843,14 @@ private fun ShortcutRow(
                     .testTag("shortcut_${shortcut.title.lowercase().replace(' ', '_')}"),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    tonalElevation = 1.dp,
-                    modifier = Modifier.size(54.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(iconColor.copy(alpha = 0.15f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = shortcut.monogram,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = iconColor,
-                        )
-                    }
-                }
+                SiteLogoBadge(
+                    url = shortcut.url,
+                    monogram = shortcut.monogram,
+                    accentColor = iconColor,
+                    size = 54.dp,
+                    cornerRadius = 16.dp,
+                    contentDescription = shortcut.title,
+                )
                 Spacer(Modifier.height(7.dp))
                 Text(
                     text = shortcut.title,
@@ -905,20 +883,16 @@ private fun BookmarkChipCard(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bookmark,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
+            SiteLogoBadge(
+                url = bookmark.url,
+                monogram = buildMonogram(bookmark.title.ifBlank { extractDomain(bookmark.url) }),
+                accentColor = MaterialTheme.colorScheme.primary,
+                size = 32.dp,
+                cornerRadius = 10.dp,
+                borderWidth = 0.dp,
+                borderColor = Color.Transparent,
+                contentDescription = bookmark.title,
+            )
             Spacer(Modifier.width(10.dp))
             Column {
                 Text(

@@ -87,6 +87,7 @@ import com.example.data.WorldWebApp
 import com.example.data.buildMonogram
 import com.example.data.extractDomain
 import com.example.data.local.CustomWebAppEntity
+import com.example.ui.components.SiteLogoBadge
 import com.example.ui.components.SubScreenTopBar
 import com.example.ui.pinWebAppShortcut
 
@@ -455,30 +456,17 @@ fun AllAppsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(contentAlignment = Alignment.TopEnd) {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    width = if (isPinned) 1.5.dp else 1.dp,
-                                    color = if (isPinned) app.color.copy(alpha = 0.55f)
-                                    else MaterialTheme.colorScheme.outlineVariant,
-                                ),
-                                tonalElevation = 1.dp,
-                                modifier = Modifier.size(56.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(app.color.copy(alpha = 0.14f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = app.monogram,
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = app.color,
-                                    )
-                                }
-                            }
+                            SiteLogoBadge(
+                                url = app.url,
+                                monogram = app.monogram,
+                                accentColor = app.color,
+                                size = 56.dp,
+                                cornerRadius = 18.dp,
+                                borderWidth = if (isPinned) 1.5.dp else 1.dp,
+                                borderColor = if (isPinned) app.color.copy(alpha = 0.55f)
+                                else MaterialTheme.colorScheme.outlineVariant,
+                                contentDescription = app.name,
+                            )
                             if (isPinned) {
                                 Box(
                                     modifier = Modifier
@@ -549,19 +537,14 @@ fun AllAppsScreen(
                     .padding(bottom = 24.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(targetApp.color.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = targetApp.monogram,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = targetApp.color,
-                        )
-                    }
+                    SiteLogoBadge(
+                        url = targetApp.url,
+                        monogram = targetApp.monogram,
+                        accentColor = targetApp.color,
+                        size = 44.dp,
+                        cornerRadius = 14.dp,
+                        contentDescription = targetApp.name,
+                    )
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
