@@ -49,16 +49,24 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache debug keystore
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: swift-browse-debug-keystore-v1
+
       - name: Ensure debug keystore exists
         run: |
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v \
+              -storetype PKCS12 \
               -keystore debug.keystore \
               -storepass android \
               -alias androiddebugkey \
               -keypass android \
               -keyalg RSA \
               -keysize 2048 \
+              -sigalg SHA256withRSA \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
@@ -69,11 +77,35 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
 
+      - name: Sign (v1+v2+v3) and verify APK
+        run: |
+          BT="$ANDROID_HOME/build-tools/37.0.0"
+          APK_SRC="$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)"
+          if [ -z "$APK_SRC" ]; then
+            echo "Built APK not found" >&2
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$APK_SRC" dist/Swift-Browse-unsigned-check.apk
+          "$BT/zipalign" -f -P 16 4 dist/Swift-Browse-unsigned-check.apk dist/Swift-Browse.apk
+          "$BT/apksigner" sign \
+            --ks debug.keystore \
+            --ks-pass pass:android \
+            --ks-key-alias androiddebugkey \
+            --key-pass pass:android \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            dist/Swift-Browse.apk
+          "$BT/zipalign" -c -P 16 4 dist/Swift-Browse.apk
+          "$BT/apksigner" verify --verbose --print-certs dist/Swift-Browse.apk
+          rm -f dist/Swift-Browse-unsigned-check.apk dist/Swift-Browse.apk.idsig
+
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: swift-browse-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: dist/Swift-Browse.apk
           if-no-files-found: error
 
       - name: Publish APK to GitHub Releases
@@ -81,13 +113,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          APK_SRC="$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)"
-          if [ -z "$APK_SRC" ]; then
-            echo "Built APK not found" >&2
-            exit 1
-          fi
-          mkdir -p dist
-          cp "$APK_SRC" dist/Swift-Browse.apk
           TITLE="Swift Browse Latest (Build #${{ github.run_number }})"
           NOTES="Direct APK download auto-built from commit ${{ github.sha }}."
           if gh release view latest >/dev/null 2>&1; then
