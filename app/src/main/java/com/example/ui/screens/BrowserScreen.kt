@@ -21,9 +21,12 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.io.ByteArrayInputStream
+import java.text.DateFormat
 import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -107,16 +110,20 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
+import com.example.data.AdBlockFilter
 import com.example.data.AppDestination
 import com.example.data.BrowserPreferences
 import com.example.data.BrowserTab
 import com.example.data.START_PAGE_URL
 import com.example.data.SearchEngine
+import com.example.data.SslCertInfo
 import com.example.data.WorldWebApp
 import com.example.data.extractDomain
+import com.example.data.localizedStringsFor
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.SavedPasswordEntity
 import com.example.ui.BrowserUiState
+import com.example.ui.components.GlobalLanguagePickerSheet
 import com.example.ui.components.TabCountButton
 import com.example.ui.pinWebAppShortcut
 import org.json.JSONTokener
@@ -140,11 +147,17 @@ fun BrowserScreen(
     historyCount: Int,
     downloadsCount: Int,
     passwordsCount: Int,
+    readingListCount: Int = 0,
     studioProjectsCount: Int,
     savedPasswords: List<SavedPasswordEntity>,
     onDecryptPassword: (String) -> String,
     isDarkMode: Boolean,
     onToggleDarkMode: () -> Unit,
+    onToggleAdBlock: () -> Unit = {},
+    onToggleForceDarkWeb: () -> Unit = {},
+    onToggleAddressBarBottom: () -> Unit = {},
+    onAdBlocked: () -> Unit = {},
+    onSaveToReadingList: (title: String, url: String, excerpt: String, offlineHtml: String) -> Unit = { _, _, _, _ -> },
     onSearchSubmit: (String) -> Unit,
     onAskQuestion: (String?) -> Unit,
     onOpenStudio: () -> Unit,
@@ -166,6 +179,7 @@ fun BrowserScreen(
     onSetTextZoom: (Int) -> Unit,
     onClearBrowsingData: (Boolean, Boolean, Boolean) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
+    onSelectAppLanguage: (String) -> Unit,
     onNavigate: (AppDestination) -> Unit,
     onOpenSetupGuide: () -> Unit,
     onWebProgress: (String, Int) -> Unit,
@@ -182,8 +196,14 @@ fun BrowserScreen(
 
     var showMenuSheet by remember { mutableStateOf(false) }
     var showEngineSheet by remember { mutableStateOf(false) }
+    var showLanguageSheet by remember { mutableStateOf(false) }
     var showClearDataDialog by remember { mutableStateOf(false) }
     var showAutofillSheet by remember { mutableStateOf(false) }
+    var showSslDialog by remember { mutableStateOf(false) }
+    var showReaderSheet by remember { mutableStateOf(false) }
+    var readerArticleText by remember { mutableStateOf("") }
+    var fullscreenVideoView by remember { mutableStateOf<View?>(null) }
+    var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var pageErrorMessage by remember(activeTab.id) { mutableStateOf<String?>(null) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
 
@@ -262,8 +282,12 @@ fun BrowserScreen(
         }
     }
 
-    BackHandler(enabled = showFindBar || !activeTab.isStartPage) {
-        if (showFindBar) {
+    BackHandler(enabled = fullscreenVideoView != null || showFindBar || !activeTab.isStartPage) {
+        if (fullscreenVideoView != null) {
+            fullscreenCallback?.onCustomViewHidden()
+            fullscreenVideoView = null
+            fullscreenCallback = null
+        } else if (showFindBar) {
             showFindBar = false
             findQuery = ""
             webViews[activeTab.id]?.clearMatches()
@@ -374,13 +398,73 @@ fun BrowserScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(if (isIncognito) Color(0xFF0B0E14) else MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.statusBars),
-    ) {
-        // Top Chrome: Standalone App Mode Header vs Regular Omnibox Address Bar
+    val openReaderMode: () -> Unit = {
+        val wv = webViews[activeTab.id]
+        if (wv == null || activeTab.isStartPage) {
+            onNotify("Open an article first to use Reader Mode")
+        } else {
+            try {
+                wv.evaluateJavascript(
+                    """
+                    (function() {
+                        var article = document.querySelector('article') || document.querySelector('main') || document.body;
+                        return article ? article.innerText.slice(0, 12000) : '';
+                    })();
+                    """.trimIndent(),
+                ) { rawResult ->
+                    val parsed = try {
+                        val v = JSONTokener(rawResult ?: "\"\"").nextValue()
+                        (v as? String).orEmpty().trim()
+                    } catch (_: Exception) {
+                        ""
+                    }
+                    readerArticleText = parsed
+                    showReaderSheet = true
+                }
+            } catch (_: Exception) {
+                readerArticleText = ""
+                showReaderSheet = true
+            }
+        }
+    }
+
+    val saveCurrentPageOffline: () -> Unit = {
+        val wv = webViews[activeTab.id]
+        if (wv == null || activeTab.isStartPage) {
+            onNotify("Open a webpage first to save for later")
+        } else {
+            val targetTitle = activeTab.title.ifBlank { activeTab.displayHost }
+            val targetUrl = activeTab.url
+            try {
+                wv.evaluateJavascript(
+                    """
+                    (function() {
+                        var text = document.body ? document.body.innerText.replace(/\s+/g, ' ').trim().slice(0, 320) : '';
+                        var html = document.documentElement ? document.documentElement.outerHTML.slice(0, 260000) : '';
+                        return JSON.stringify({ excerpt: text, html: html });
+                    })();
+                    """.trimIndent(),
+                ) { rawResult ->
+                    var excerpt = ""
+                    var html = ""
+                    try {
+                        val jsonStr = JSONTokener(rawResult ?: "\"\"").nextValue() as? String
+                        if (!jsonStr.isNullOrBlank()) {
+                            val obj = org.json.JSONObject(jsonStr)
+                            excerpt = obj.optString("excerpt", "")
+                            html = obj.optString("html", "")
+                        }
+                    } catch (_: Exception) {
+                    }
+                    onSaveToReadingList(targetTitle, targetUrl, excerpt, html)
+                }
+            } catch (_: Exception) {
+                onSaveToReadingList(targetTitle, targetUrl, "", "")
+            }
+        }
+    }
+
+    val addressBarContent: @Composable () -> Unit = {
         if (!activeTab.isStartPage) {
             if (activeTab.isAppMode) {
                 AppModeTopBar(
@@ -420,7 +504,23 @@ fun BrowserScreen(
                         if (activeTab.isLoading) wv?.stopLoading() else onReload()
                     },
                     onToggleBookmark = onToggleBookmark,
+                    onSecurityClick = { showSslDialog = true },
                 )
+            }
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (isIncognito) Color(0xFF0B0E14) else MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.statusBars),
+    ) {
+        // Top Chrome: Standalone App Mode Header vs Regular Omnibox Address Bar
+        if (!activeTab.isStartPage) {
+            if (!preferences.addressBarAtBottom) {
+                addressBarContent()
             }
 
             if (isIncognito) {
@@ -536,17 +636,21 @@ fun BrowserScreen(
             if (activeTab.isStartPage) {
                 StartPageContent(
                     searchEngine = preferences.searchEngine,
+                    appLanguage = preferences.appLanguage,
                     pinnedApps = pinnedApps,
                     totalAppsCount = totalAppsCount,
                     bookmarks = bookmarks,
                     historyCount = historyCount,
                     downloadsCount = downloadsCount,
                     passwordsCount = passwordsCount,
+                    readingListCount = readingListCount,
+                    blockedAdsTotal = uiState.blockedAdsTotal,
                     studioProjectsCount = studioProjectsCount,
                     isDarkMode = isDarkMode,
                     isIncognito = isIncognito,
                     openShortcutsInNewTab = preferences.openShortcutsInNewTab,
                     onToggleDarkMode = onToggleDarkMode,
+                    onOpenLanguagePicker = { showLanguageSheet = true },
                     onSearchSubmit = onSearchSubmit,
                     onVoiceSearch = launchVoiceSearch,
                     onAskQuestion = onAskQuestion,
@@ -557,16 +661,28 @@ fun BrowserScreen(
                     onOpenWebApp = onOpenWebApp,
                     onOpenUrl = onOpenUrl,
                     onOpenBookmarks = { onNavigate(AppDestination.Bookmarks) },
+                    onOpenReadingList = { onNavigate(AppDestination.ReadingList) },
                     onOpenHistory = { onNavigate(AppDestination.History) },
                     onOpenDownloads = { onNavigate(AppDestination.Downloads) },
                     onOpenPasswords = { onNavigate(AppDestination.Passwords) },
                     onOpenSettings = { onNavigate(AppDestination.Settings) },
+                    onNotify = onNotify,
                 )
             } else {
                 TabWebViewHost(
                     tab = activeTab,
                     preferences = preferences,
+                    isDarkMode = isDarkMode,
                     webViews = webViews,
+                    onAdBlocked = onAdBlocked,
+                    onShowFullscreenView = { view, callback ->
+                        fullscreenVideoView = view
+                        fullscreenCallback = callback
+                    },
+                    onHideFullscreenView = {
+                        fullscreenVideoView = null
+                        fullscreenCallback = null
+                    },
                     onProgress = { progress -> onWebProgress(activeTab.id, progress) },
                     onTitle = { title -> onWebTitle(activeTab.id, title) },
                     onStateChanged = { url, title, back, forward, finished ->
@@ -621,6 +737,10 @@ fun BrowserScreen(
                     )
                 }
             }
+        }
+
+        if (!activeTab.isStartPage && preferences.addressBarAtBottom) {
+            addressBarContent()
         }
 
         // Bottom Sleek Browser Toolbar respecting system navigation bar insets
@@ -728,9 +848,37 @@ fun BrowserScreen(
                 canGoForward = activeTab.canGoForward,
                 isDesktopMode = activeTab.isDesktopMode,
                 isDarkMode = isDarkMode,
+                adBlockEnabled = preferences.adBlockEnabled,
+                blockedAdsTotal = uiState.blockedAdsTotal,
+                forceDarkWebEnabled = preferences.forceDarkWebEnabled,
+                addressBarAtBottom = preferences.addressBarAtBottom,
                 textZoomPercent = preferences.textZoomPercent,
                 searchEngine = preferences.searchEngine,
+                appLanguage = preferences.appLanguage,
                 onToggleDarkMode = onToggleDarkMode,
+                onToggleAdBlock = onToggleAdBlock,
+                onToggleForceDarkWeb = onToggleForceDarkWeb,
+                onToggleAddressBarBottom = onToggleAddressBarBottom,
+                onOpenSslInfo = {
+                    showMenuSheet = false
+                    showSslDialog = true
+                },
+                onOpenReaderMode = {
+                    showMenuSheet = false
+                    openReaderMode()
+                },
+                onSaveToReadingList = {
+                    showMenuSheet = false
+                    saveCurrentPageOffline()
+                },
+                onOpenReadingList = {
+                    showMenuSheet = false
+                    onNavigate(AppDestination.ReadingList)
+                },
+                onOpenLanguagePicker = {
+                    showMenuSheet = false
+                    showLanguageSheet = true
+                },
                 onOpenStudio = {
                     showMenuSheet = false
                     onOpenStudio()
@@ -915,6 +1063,81 @@ fun BrowserScreen(
             )
         }
     }
+
+    if (showLanguageSheet) {
+        val l10n = remember(preferences.appLanguage) { localizedStringsFor(preferences.appLanguage) }
+        ModalBottomSheet(
+            onDismissRequest = { showLanguageSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            GlobalLanguagePickerSheet(
+                title = l10n.languageTitle,
+                subtitle = l10n.languageSubtitle,
+                selectedLanguage = preferences.appLanguage,
+                onSelect = { language ->
+                    onSelectAppLanguage(language)
+                    showLanguageSheet = false
+                },
+            )
+        }
+    }
+
+    if (showReaderSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showReaderSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            ReaderModeSheetContent(
+                title = activeTab.title,
+                url = activeTab.url,
+                articleText = readerArticleText,
+                appLanguage = preferences.appLanguage,
+                onSaveToReadingList = {
+                    saveCurrentPageOffline()
+                    showReaderSheet = false
+                },
+                onNotify = onNotify,
+            )
+        }
+    }
+
+    if (showSslDialog) {
+        val cert = webViews[activeTab.id]?.certificate
+        val dateFmt = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
+        val sslInfo = SslCertInfo(
+            isSecure = activeTab.url.startsWith("https://", ignoreCase = true),
+            host = activeTab.displayHost,
+            issuedTo = cert?.issuedTo?.cName.orEmpty(),
+            issuedBy = cert?.issuedBy?.oName?.ifBlank { cert.issuedBy.cName }.orEmpty(),
+            validFrom = cert?.validNotBeforeDate?.let { dateFmt.format(it) }.orEmpty(),
+            validUntil = cert?.validNotAfterDate?.let { dateFmt.format(it) }.orEmpty(),
+        )
+        SslCertificateDialog(
+            info = sslInfo,
+            adBlockEnabled = preferences.adBlockEnabled,
+            blockedAdsTotal = uiState.blockedAdsTotal,
+            onToggleAdBlock = { onToggleAdBlock() },
+            onDismiss = { showSslDialog = false },
+        )
+    }
+
+    // HTML5 Fullscreen Video Overlay
+    val fsView = fullscreenVideoView
+    if (fsView != null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { fsView },
+            )
+        }
+    }
+    } // end outer Box
 }
 
 @Composable
@@ -997,6 +1220,7 @@ private fun ActiveAddressBar(
     onVoiceSearch: () -> Unit,
     onReloadOrStop: () -> Unit,
     onToggleBookmark: () -> Unit,
+    onSecurityClick: () -> Unit = {},
 ) {
     var editingText by remember(tab.id, tab.url) { mutableStateOf(tab.url) }
     var isFocused by remember { mutableStateOf(false) }
@@ -1034,21 +1258,25 @@ private fun ActiveAddressBar(
                     .padding(start = 12.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = when {
-                        isIncognito -> Icons.Rounded.Shield
-                        tab.url.startsWith("https://") -> Icons.Rounded.Lock
-                        else -> Icons.Rounded.Search
-                    },
-                    contentDescription = stringResource(R.string.cd_secure),
-                    tint = when {
-                        isIncognito -> Color(0xFFCBD5E1)
-                        tab.url.startsWith("https://") -> MaterialTheme.colorScheme.secondary
-                        else -> mutedColor
-                    },
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = onSecurityClick,
+                    modifier = Modifier.testTag("address_security_button"),
+                ) {
+                    Icon(
+                        imageVector = when {
+                            isIncognito -> Icons.Rounded.Shield
+                            tab.url.startsWith("https://") -> Icons.Rounded.Lock
+                            else -> Icons.Rounded.Search
+                        },
+                        contentDescription = stringResource(R.string.cd_secure),
+                        tint = when {
+                            isIncognito -> Color(0xFFCBD5E1)
+                            tab.url.startsWith("https://") -> MaterialTheme.colorScheme.secondary
+                            else -> mutedColor
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
                 BasicTextField(
                     value = if (isFocused) editingText else tab.displayHost,
                     onValueChange = { editingText = it },
@@ -1115,7 +1343,11 @@ private fun ActiveAddressBar(
 private fun TabWebViewHost(
     tab: BrowserTab,
     preferences: BrowserPreferences,
+    isDarkMode: Boolean,
     webViews: MutableMap<String, WebView>,
+    onAdBlocked: () -> Unit,
+    onShowFullscreenView: (View, WebChromeClient.CustomViewCallback?) -> Unit,
+    onHideFullscreenView: () -> Unit,
     onProgress: (Int) -> Unit,
     onTitle: (String?) -> Unit,
     onStateChanged: (String?, String?, Boolean, Boolean, Boolean) -> Unit,
@@ -1138,11 +1370,11 @@ private fun TabWebViewHost(
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
                     }
-                    // Enable cookies & third-party cookies for real Sign In / OAuth sessions
+                    // Enable cookies & third-party cookies for real Sign In / OAuth sessions (user-controllable)
                     try {
                         val cm = CookieManager.getInstance()
                         cm.setAcceptCookie(true)
-                        cm.setAcceptThirdPartyCookies(this, !tab.isIncognito)
+                        cm.setAcceptThirdPartyCookies(this, !tab.isIncognito && !preferences.blockThirdPartyCookies)
                     } catch (_: Exception) {
                         // Safely ignore if WebView cookie store isn't ready
                     }
@@ -1181,6 +1413,16 @@ private fun TabWebViewHost(
 
                         override fun onReceivedTitle(view: WebView?, title: String?) {
                             onTitle(title)
+                        }
+
+                        override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                            if (view != null) {
+                                onShowFullscreenView(view, callback)
+                            }
+                        }
+
+                        override fun onHideCustomView() {
+                            onHideFullscreenView()
                         }
 
                         override fun onShowFileChooser(
@@ -1237,6 +1479,24 @@ private fun TabWebViewHost(
                         }
                     }
                     webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): WebResourceResponse? {
+                            if (preferences.adBlockEnabled && request != null && !request.isForMainFrame) {
+                                val target = request.url?.toString().orEmpty()
+                                if (AdBlockFilter.shouldBlockUrl(target)) {
+                                    view?.post { onAdBlocked() }
+                                    return WebResourceResponse(
+                                        "text/plain",
+                                        "utf-8",
+                                        ByteArrayInputStream(ByteArray(0)),
+                                    )
+                                }
+                            }
+                            return super.shouldInterceptRequest(view, request)
+                        }
+
                         override fun shouldOverrideUrlLoading(
                             view: WebView?,
                             request: WebResourceRequest?,
@@ -1246,7 +1506,7 @@ private fun TabWebViewHost(
                             if (scheme == "https" || scheme == "http") {
                                 return false
                             }
-                            if (scheme == "mailto" || scheme == "tel" || scheme == "sms" || scheme == "intent") {
+                            if (scheme == "mailto" || scheme == "tel" || scheme == "sms" || scheme == "upi" || scheme == "intent") {
                                 try {
                                     val externalIntent = if (scheme == "intent") {
                                         Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
@@ -1275,6 +1535,23 @@ private fun TabWebViewHost(
                             if (!tab.isIncognito) {
                                 try {
                                     CookieManager.getInstance().flush()
+                                } catch (_: Exception) {
+                                }
+                            }
+                            if (isDarkMode && preferences.forceDarkWebEnabled && view != null) {
+                                try {
+                                    view.evaluateJavascript(
+                                        """
+                                        (function() {
+                                            if (document.getElementById('swift-force-dark')) return;
+                                            var s = document.createElement('style');
+                                            s.id = 'swift-force-dark';
+                                            s.textContent = 'html { filter: invert(0.92) hue-rotate(180deg) !important; background: #0B0E14 !important; } img, video, picture, svg, canvas, iframe { filter: invert(1) hue-rotate(180deg) !important; }';
+                                            (document.head || document.documentElement).appendChild(s);
+                                        })();
+                                        """.trimIndent(),
+                                        null,
+                                    )
                                 } catch (_: Exception) {
                                 }
                             }
@@ -1334,6 +1611,20 @@ private fun TabWebViewHost(
                         webView.reload()
                     }
                 }
+            }
+            try {
+                CookieManager.getInstance().setAcceptThirdPartyCookies(
+                    webView,
+                    !tab.isIncognito && !preferences.blockThirdPartyCookies,
+                )
+            } catch (_: Exception) {
+            }
+            try {
+                CookieManager.getInstance().setAcceptThirdPartyCookies(
+                    webView,
+                    !tab.isIncognito && !preferences.blockThirdPartyCookies,
+                )
+            } catch (_: Exception) {
             }
             if (webView.url == null && tab.url != START_PAGE_URL) {
                 webView.loadUrl(tab.url)

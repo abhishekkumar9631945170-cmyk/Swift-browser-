@@ -26,7 +26,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -52,7 +55,9 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -83,6 +88,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.SearchEngine
+import com.example.data.findWorldLanguage
+import com.example.data.localizedStringsFor
 
 @Composable
 fun BrowserMenuSheetContent(
@@ -93,9 +100,22 @@ fun BrowserMenuSheetContent(
     canGoForward: Boolean,
     isDesktopMode: Boolean,
     isDarkMode: Boolean,
+    adBlockEnabled: Boolean = true,
+    blockedAdsTotal: Int = 0,
+    forceDarkWebEnabled: Boolean = false,
+    addressBarAtBottom: Boolean = false,
     textZoomPercent: Int,
     searchEngine: SearchEngine,
+    appLanguage: String,
     onToggleDarkMode: () -> Unit,
+    onToggleAdBlock: () -> Unit = {},
+    onToggleForceDarkWeb: () -> Unit = {},
+    onToggleAddressBarBottom: () -> Unit = {},
+    onOpenSslInfo: () -> Unit = {},
+    onOpenReaderMode: () -> Unit = {},
+    onSaveToReadingList: () -> Unit = {},
+    onOpenReadingList: () -> Unit = {},
+    onOpenLanguagePicker: () -> Unit,
     onOpenStudio: () -> Unit,
     onOpenAllApps: () -> Unit,
     onOpenConsoles: () -> Unit,
@@ -125,6 +145,8 @@ fun BrowserMenuSheetContent(
     onOpenSetup: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val l10n = remember(appLanguage) { localizedStringsFor(appLanguage) }
+    val activeLang = remember(appLanguage) { findWorldLanguage(appLanguage) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -139,7 +161,7 @@ fun BrowserMenuSheetContent(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = stringResource(R.string.menu_title),
+                text = l10n.menuTitle,
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -288,6 +310,53 @@ fun BrowserMenuSheetContent(
 
         Spacer(Modifier.height(8.dp))
 
+        // Swift Shield (Ad & Tracker Blocker) Quick Pill
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleAdBlock)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("menu_shield_row"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Swift Shield • Ad Blocker",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = if (adBlockEnabled) "$blockedAdsTotal ads & trackers blocked" else "Paused",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = adBlockEnabled,
+                    onCheckedChange = { onToggleAdBlock() },
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        MenuActionRow(
+            icon = Icons.Rounded.Language,
+            label = "${l10n.languageTitle}: ${activeLang.flag} ${activeLang.scriptIcon} ${activeLang.name}",
+            onClick = onOpenLanguagePicker,
+            testTag = "menu_language_row",
+        )
         MenuActionRow(
             icon = Icons.Rounded.Code,
             label = "Swift Studio • AI Builder",
@@ -340,15 +409,33 @@ fun BrowserMenuSheetContent(
             )
             MenuActionRow(
                 icon = Icons.Rounded.Translate,
-                label = stringResource(R.string.translate_page),
+                label = "${l10n.translatePageLabel} (${activeLang.flag} ${activeLang.name})",
                 onClick = onTranslatePage,
                 testTag = "menu_translate_row",
             )
             MenuActionRow(
                 icon = Icons.Rounded.AutoAwesome,
-                label = stringResource(R.string.summarize_page),
+                label = l10n.summarizePageLabel,
                 onClick = onSummarizePage,
                 testTag = "menu_summarize_row",
+            )
+            MenuActionRow(
+                icon = Icons.Rounded.VolumeUp,
+                label = "Reader Mode & Read Aloud",
+                onClick = onOpenReaderMode,
+                testTag = "menu_reader_mode_row",
+            )
+            MenuActionRow(
+                icon = Icons.Rounded.BookmarkAdd,
+                label = "Save for Later / Offline",
+                onClick = onSaveToReadingList,
+                testTag = "menu_save_reading_list_row",
+            )
+            MenuActionRow(
+                icon = Icons.Rounded.Shield,
+                label = "Site Security & SSL Details",
+                onClick = onOpenSslInfo,
+                testTag = "menu_ssl_info_row",
             )
             Row(
                 modifier = Modifier
@@ -442,9 +529,58 @@ fun BrowserMenuSheetContent(
         MenuActionRow(Icons.Rounded.CameraAlt, stringResource(R.string.tool_lens), onOpenLens)
         MenuActionRow(Icons.Rounded.AutoAwesome, stringResource(R.string.tool_ask), onOpenAsk)
         MenuActionRow(Icons.Rounded.Key, stringResource(R.string.passwords_title), onOpenPasswords)
+        MenuActionRow(Icons.Rounded.AutoStories, "Reading List & Offline", onOpenReadingList, testTag = "menu_reading_list_row")
         MenuActionRow(Icons.Rounded.Bookmarks, stringResource(R.string.tool_bookmarks), onOpenBookmarks)
         MenuActionRow(Icons.Rounded.History, stringResource(R.string.tool_history), onOpenHistory)
         MenuActionRow(Icons.Rounded.Download, stringResource(R.string.tool_downloads), onOpenDownloads)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onToggleForceDarkWeb)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .testTag("menu_force_dark_web_row"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DarkMode,
+                contentDescription = null,
+                tint = if (forceDarkWebEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(14.dp))
+            Text(
+                text = "Force Dark Websites",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(checked = forceDarkWebEnabled, onCheckedChange = { onToggleForceDarkWeb() })
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onToggleAddressBarBottom)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .testTag("menu_bottom_address_bar_row"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SwapVert,
+                contentDescription = null,
+                tint = if (addressBarAtBottom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(14.dp))
+            Text(
+                text = "Bottom Address Bar",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(checked = addressBarAtBottom, onCheckedChange = { onToggleAddressBarBottom() })
+        }
         MenuActionRow(
             Icons.Rounded.Search,
             "${stringResource(R.string.menu_search_engine)}: ${searchEngine.displayName}",

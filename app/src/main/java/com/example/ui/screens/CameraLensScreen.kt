@@ -116,8 +116,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.ai.LensMode
-import com.example.ai.WorldLanguages
-import com.example.ai.resolveLocaleForLanguage
+import com.example.data.findWorldLanguage
+import com.example.data.resolveWorldLocale
+import com.example.ui.components.GlobalLanguagePickerSheet
 import com.example.ui.components.PillSearchFilterField
 import com.example.ui.lens.decodeScaledBitmapFromUri
 import com.example.ui.lens.imageProxyToScaledBitmap
@@ -174,7 +175,7 @@ fun CameraLensScreen(
         var instance: TextToSpeech? = null
         instance = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                instance?.language = resolveLocaleForLanguage(targetLanguage)
+                instance?.language = resolveWorldLocale(targetLanguage)
             }
         }
         instance
@@ -182,7 +183,7 @@ fun CameraLensScreen(
 
     LaunchedEffect(targetLanguage) {
         try {
-            tts.language = resolveLocaleForLanguage(targetLanguage)
+            tts.language = resolveWorldLocale(targetLanguage)
         } catch (_: Exception) {
             // Device may lack specific voice pack; safely keep default
         }
@@ -376,19 +377,21 @@ fun CameraLensScreen(
                 border = BorderStroke(1.dp, Color(0x4D72A8FF)),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Translate,
-                        contentDescription = null,
-                        tint = Color(0xFF72A8FF),
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
+                    val activeLang = remember(targetLanguage) { findWorldLanguage(targetLanguage) }
+                    Text(text = activeLang.flag)
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "To: $targetLanguage",
+                        text = activeLang.scriptIcon,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color(0xFF72A8FF),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "To: ${activeLang.name}",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = Color.White,
                         maxLines = 1,
@@ -448,7 +451,7 @@ fun CameraLensScreen(
                             tts.stop()
                             isSpeaking = false
                         } else if (resultText.isNotBlank()) {
-                            tts.language = resolveLocaleForLanguage(targetLanguage)
+                            tts.language = resolveWorldLocale(targetLanguage)
                             tts.speak(resultText, TextToSpeech.QUEUE_FLUSH, null, "lens_tts")
                             isSpeaking = true
                         }
@@ -594,8 +597,11 @@ fun CameraLensScreen(
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
-            WorldLanguagePickerSheet(
+            GlobalLanguagePickerSheet(
+                title = stringResource(R.string.lens_language_sheet_title),
+                subtitle = "Scan, read & translate any language worldwide",
                 selectedLanguage = targetLanguage,
+                actionVerb = "Translate to",
                 onSelect = { language ->
                     onSelectLanguage(language)
                     showLanguageSheet = false
@@ -957,117 +963,3 @@ private fun SmallResultAction(
     }
 }
 
-@Composable
-private fun WorldLanguagePickerSheet(
-    selectedLanguage: String,
-    onSelect: (String) -> Unit,
-) {
-    var query by remember { mutableStateOf("") }
-    val filtered by remember(query) {
-        derivedStateOf {
-            val q = query.trim()
-            if (q.isEmpty()) {
-                WorldLanguages
-            } else {
-                WorldLanguages.filter {
-                    it.name.contains(q, ignoreCase = true) ||
-                        it.nativeLabel.contains(q, ignoreCase = true)
-                }
-            }
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 16.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.lens_language_sheet_title),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(Modifier.height(12.dp))
-        PillSearchFilterField(
-            query = query,
-            onQueryChange = { query = it },
-            hint = stringResource(R.string.lens_language_search_hint),
-            testTag = "lens_language_search_input",
-        )
-        Spacer(Modifier.height(10.dp))
-
-        // Allow selecting ANY custom world language typed by the user!
-        val trimmed = query.trim()
-        if (trimmed.isNotEmpty() && filtered.none { it.name.equals(trimmed, ignoreCase = true) }) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { onSelect(trimmed) },
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "Translate to \"$trimmed\"",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 360.dp),
-            contentPadding = PaddingValues(vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            items(filtered, key = { it.name }) { lang ->
-                val isSelected = lang.name.equals(selectedLanguage, ignoreCase = true)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                            else Color.Transparent,
-                        )
-                        .clickable { onSelect(lang.name) }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = lang.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = lang.nativeLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}

@@ -27,6 +27,11 @@ data class BrowserPreferences(
     val textZoomPercent: Int = 100,
     val hasSeededBookmarks: Boolean = false,
     val pinnedWebAppIds: Set<String> = DefaultPinnedWebAppIds,
+    val appLanguage: String = "English",
+    val adBlockEnabled: Boolean = true,
+    val forceDarkWebEnabled: Boolean = false,
+    val addressBarAtBottom: Boolean = false,
+    val blockThirdPartyCookies: Boolean = false,
 )
 
 val DefaultPinnedWebAppIds = setOf(
@@ -52,6 +57,11 @@ class PreferencesRepository(private val context: Context) {
         val TEXT_ZOOM = androidx.datastore.preferences.core.intPreferencesKey("text_zoom_percent")
         val HAS_SEEDED_BOOKMARKS = booleanPreferencesKey("has_seeded_bookmarks")
         val PINNED_WEB_APPS = stringSetPreferencesKey("pinned_web_app_ids")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val AD_BLOCK_ENABLED = booleanPreferencesKey("ad_block_enabled")
+        val FORCE_DARK_WEB = booleanPreferencesKey("force_dark_web_enabled")
+        val ADDRESS_BAR_BOTTOM = booleanPreferencesKey("address_bar_at_bottom")
+        val BLOCK_THIRD_PARTY_COOKIES = booleanPreferencesKey("block_third_party_cookies")
     }
 
     val preferencesFlow: Flow<BrowserPreferences> = context.swiftBrowseDataStore.data.map { prefs ->
@@ -67,6 +77,11 @@ class PreferencesRepository(private val context: Context) {
             textZoomPercent = (prefs[Keys.TEXT_ZOOM] ?: 100).coerceIn(75, 160),
             hasSeededBookmarks = prefs[Keys.HAS_SEEDED_BOOKMARKS] ?: false,
             pinnedWebAppIds = prefs[Keys.PINNED_WEB_APPS] ?: DefaultPinnedWebAppIds,
+            appLanguage = prefs[Keys.APP_LANGUAGE] ?: "English",
+            adBlockEnabled = prefs[Keys.AD_BLOCK_ENABLED] ?: true,
+            forceDarkWebEnabled = prefs[Keys.FORCE_DARK_WEB] ?: false,
+            addressBarAtBottom = prefs[Keys.ADDRESS_BAR_BOTTOM] ?: false,
+            blockThirdPartyCookies = prefs[Keys.BLOCK_THIRD_PARTY_COOKIES] ?: false,
         )
     }
 
@@ -133,6 +148,37 @@ class PreferencesRepository(private val context: Context) {
                 current.add(appId)
             }
             prefs[Keys.PINNED_WEB_APPS] = current
+        }
+    }
+
+    suspend fun setAppLanguage(language: String) {
+        val clean = language.trim().ifEmpty { "English" }
+        context.swiftBrowseDataStore.edit { prefs ->
+            prefs[Keys.APP_LANGUAGE] = clean
+        }
+    }
+
+    suspend fun setAdBlockEnabled(enabled: Boolean) {
+        context.swiftBrowseDataStore.edit { prefs ->
+            prefs[Keys.AD_BLOCK_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setForceDarkWebEnabled(enabled: Boolean) {
+        context.swiftBrowseDataStore.edit { prefs ->
+            prefs[Keys.FORCE_DARK_WEB] = enabled
+        }
+    }
+
+    suspend fun setAddressBarAtBottom(enabled: Boolean) {
+        context.swiftBrowseDataStore.edit { prefs ->
+            prefs[Keys.ADDRESS_BAR_BOTTOM] = enabled
+        }
+    }
+
+    suspend fun setBlockThirdPartyCookies(enabled: Boolean) {
+        context.swiftBrowseDataStore.edit { prefs ->
+            prefs[Keys.BLOCK_THIRD_PARTY_COOKIES] = enabled
         }
     }
 }

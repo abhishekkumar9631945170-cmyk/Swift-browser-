@@ -80,57 +80,6 @@ enum class LensMode(val label: String) {
     TRANSLATE("Translate"),
 }
 
-data class WorldLanguage(
-    val name: String,
-    val nativeLabel: String,
-    val localeTag: String,
-)
-
-val WorldLanguages: List<WorldLanguage> = listOf(
-    WorldLanguage("Hindi", "हिन्दी", "hi-IN"),
-    WorldLanguage("English", "English", "en-US"),
-    WorldLanguage("Hinglish", "Hinglish", "en-IN"),
-    WorldLanguage("Bengali", "বাংলা", "bn-IN"),
-    WorldLanguage("Urdu", "اردو", "ur-PK"),
-    WorldLanguage("Tamil", "தமிழ்", "ta-IN"),
-    WorldLanguage("Telugu", "తెలుగు", "te-IN"),
-    WorldLanguage("Marathi", "मराठी", "mr-IN"),
-    WorldLanguage("Gujarati", "ગુજરાતી", "gu-IN"),
-    WorldLanguage("Punjabi", "ਪੰਜਾਬੀ", "pa-IN"),
-    WorldLanguage("Malayalam", "മലയാളം", "ml-IN"),
-    WorldLanguage("Kannada", "ಕನ್ನಡ", "kn-IN"),
-    WorldLanguage("Spanish", "Español", "es-ES"),
-    WorldLanguage("French", "Français", "fr-FR"),
-    WorldLanguage("German", "Deutsch", "de-DE"),
-    WorldLanguage("Arabic", "العربية", "ar-SA"),
-    WorldLanguage("Japanese", "日本語", "ja-JP"),
-    WorldLanguage("Korean", "한국어", "ko-KR"),
-    WorldLanguage("Chinese", "中文", "zh-CN"),
-    WorldLanguage("Russian", "Русский", "ru-RU"),
-    WorldLanguage("Portuguese", "Português", "pt-BR"),
-    WorldLanguage("Italian", "Italiano", "it-IT"),
-    WorldLanguage("Turkish", "Türkçe", "tr-TR"),
-    WorldLanguage("Thai", "ไทย", "th-TH"),
-    WorldLanguage("Vietnamese", "Tiếng Việt", "vi-VN"),
-    WorldLanguage("Indonesian", "Bahasa Indonesia", "id-ID"),
-    WorldLanguage("Dutch", "Nederlands", "nl-NL"),
-    WorldLanguage("Polish", "Polski", "pl-PL"),
-    WorldLanguage("Swahili", "Kiswahili", "sw-KE"),
-    WorldLanguage("Nepali", "नेपाली", "ne-NP"),
-)
-
-fun resolveLocaleForLanguage(languageName: String): Locale {
-    val match = WorldLanguages.firstOrNull {
-        it.name.equals(languageName, ignoreCase = true) ||
-            it.nativeLabel.equals(languageName, ignoreCase = true)
-    }
-    return if (match != null) {
-        Locale.forLanguageTag(match.localeTag)
-    } else {
-        Locale.ENGLISH
-    }
-}
-
 data class AnswerMessage(
     val id: String = java.util.UUID.randomUUID().toString(),
     val isUser: Boolean,
@@ -267,6 +216,7 @@ class SwiftAnswerRepository {
         mode: AnswerMode = AnswerMode.ALL,
         style: AiStyle = AiStyle.BALANCED,
         concise: Boolean = false,
+        preferredLanguage: String = "English",
         attachedImage: Bitmap? = null,
     ): Flow<String> = flow {
         val chatHistory: List<Content> = historyMessages
@@ -279,6 +229,9 @@ class SwiftAnswerRepository {
             }
 
         val prefix = buildString {
+            if (preferredLanguage.isNotBlank() && !preferredLanguage.equals("English", ignoreCase = true)) {
+                append("[Preferred language: $preferredLanguage — respond in $preferredLanguage unless the user asks in another language.] ")
+            }
             if (style.instruction.isNotEmpty()) append(style.instruction)
             if (mode.instruction.isNotEmpty()) append(mode.instruction)
             if (concise) append("[Mode: Quick Facts — respond in 3 to 5 crisp, direct bullet points or sentences.] ")
@@ -419,10 +372,17 @@ class SwiftAnswerRepository {
     fun streamStudioApp(
         prompt: String,
         currentHtml: String,
+        preferredLanguage: String = "English",
     ): Flow<String> = flow {
+        val langHint = if (preferredLanguage.isNotBlank() && !preferredLanguage.equals("English", ignoreCase = true)) {
+            "Use $preferredLanguage for UI summary and user-facing app labels when appropriate."
+        } else {
+            ""
+        }
         val fullPrompt = if (currentHtml.isNotBlank()) {
             """
             Update the existing web app according to the user's request. Keep working features intact and output the FULL updated HTML document.
+            $langHint
 
             USER REQUEST:
             $prompt
@@ -435,6 +395,7 @@ class SwiftAnswerRepository {
         } else {
             """
             Build a complete, polished, interactive, mobile-responsive single-file web app for this request:
+            $langHint
 
             $prompt
             """.trimIndent()

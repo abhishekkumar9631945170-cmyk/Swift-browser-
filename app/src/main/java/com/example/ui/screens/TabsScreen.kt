@@ -28,8 +28,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,14 +62,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.BrowserTab
+import com.example.data.TabGroupPalette
 import com.example.ui.components.SubScreenTopBar
 
 @Composable
 fun TabsScreen(
     tabs: List<BrowserTab>,
     activeTabIndex: Int,
+    recentlyClosedCount: Int = 0,
     onSelectTab: (Int) -> Unit,
     onCloseTab: (String) -> Unit,
+    onDuplicateTab: (String) -> Unit = {},
+    onTogglePinTab: (String) -> Unit = {},
+    onSetTabGroupColor: (String, Long?) -> Unit = { _, _ -> },
+    onReopenClosedTab: () -> Unit = {},
     onCloseAll: () -> Unit,
     onNewTab: (Boolean) -> Unit,
     onBack: () -> Unit,
@@ -77,8 +86,12 @@ fun TabsScreen(
     val activeTab = tabs.getOrNull(activeTabIndex)
     var showIncognitoSection by remember { mutableStateOf(activeTab?.isIncognito == true) }
 
-    val normalTabs = tabs.mapIndexed { idx, tab -> idx to tab }.filter { !it.second.isIncognito }
-    val incognitoTabs = tabs.mapIndexed { idx, tab -> idx to tab }.filter { it.second.isIncognito }
+    val normalTabs = tabs.mapIndexed { idx, tab -> idx to tab }
+        .filter { !it.second.isIncognito }
+        .sortedByDescending { it.second.isPinned }
+    val incognitoTabs = tabs.mapIndexed { idx, tab -> idx to tab }
+        .filter { it.second.isIncognito }
+        .sortedByDescending { it.second.isPinned }
     val displayed = if (showIncognitoSection) incognitoTabs else normalTabs
 
     Column(
@@ -124,6 +137,45 @@ fun TabsScreen(
                 modifier = Modifier.testTag("tabs_filter_incognito"),
             ) {
                 Text("Private (${incognitoTabs.size})")
+            }
+        }
+
+        if (!showIncognitoSection && recentlyClosedCount > 0) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onReopenClosedTab)
+                    .testTag("tabs_reopen_closed_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Restore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Reopen last closed tab ($recentlyClosedCount saved)",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "UNDO",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
 
@@ -179,27 +231,38 @@ fun TabsScreen(
                         else -> MaterialTheme.colorScheme.surfaceContainer
                     }
                     val cardTextColor = if (tab.isIncognito) Color.White else MaterialTheme.colorScheme.onSurface
+                    val groupColor = tab.groupColorHex?.let { Color(it) }
 
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(178.dp)
+                            .height(210.dp)
                             .clip(RoundedCornerShape(20.dp))
                             .clickable { onSelectTab(index) }
                             .testTag("tab_card_$index"),
                         shape = RoundedCornerShape(20.dp),
                         color = cardSurface,
                         border = BorderStroke(
-                            width = if (isActive) 2.2.dp else 1.dp,
-                            color = if (isActive) {
-                                if (tab.isIncognito) Color(0xFF94A3B8) else MaterialTheme.colorScheme.primary
-                            } else {
-                                if (tab.isIncognito) Color(0xFF2E374D) else MaterialTheme.colorScheme.outlineVariant
+                            width = if (isActive || groupColor != null) 2.dp else 1.dp,
+                            color = when {
+                                groupColor != null -> groupColor
+                                isActive && tab.isIncognito -> Color(0xFF94A3B8)
+                                isActive -> MaterialTheme.colorScheme.primary
+                                tab.isIncognito -> Color(0xFF2E374D)
+                                else -> MaterialTheme.colorScheme.outlineVariant
                             },
                         ),
                         shadowElevation = if (isActive) 3.dp else 0.dp,
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
+                            if (groupColor != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .background(groupColor),
+                                )
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -283,19 +346,83 @@ fun TabsScreen(
                                     }
                                 }
 
-                                if (isActive) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    if (isActive) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(if (tab.isIncognito) Color(0xFF334155) else MaterialTheme.colorScheme.primary)
+                                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.tabs_active),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = Color.White,
+                                            )
+                                        }
+                                    } else {
+                                        Spacer(Modifier.width(1.dp))
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { onTogglePinTab(tab.id) },
+                                            modifier = Modifier.testTag("pin_tab_button_$index"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PushPin,
+                                                contentDescription = if (tab.isPinned) "Unpin tab" else "Pin tab",
+                                                tint = if (tab.isPinned) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else if (tab.isIncognito) {
+                                                    Color(0xFF94A3B8)
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onDuplicateTab(tab.id) },
+                                            modifier = Modifier.testTag("duplicate_tab_button_$index"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ContentCopy,
+                                                contentDescription = "Duplicate tab",
+                                                tint = if (tab.isIncognito) Color(0xFF94A3B8) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            // Lightweight color group dots bar
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val nextGroupColors = TabGroupPalette.filter { it.colorHex != null }
+                                nextGroupColors.forEach { option ->
+                                    val c = Color(option.colorHex!!)
+                                    val isSelected = tab.groupColorHex == option.colorHex
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .background(if (tab.isIncognito) Color(0xFF334155) else MaterialTheme.colorScheme.primary)
-                                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.tabs_active),
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = Color.White,
-                                        )
-                                    }
+                                            .size(if (isSelected) 13.dp else 9.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isSelected) c else c.copy(alpha = 0.42f))
+                                            .clickable {
+                                                onSetTabGroupColor(
+                                                    tab.id,
+                                                    if (isSelected) null else option.colorHex,
+                                                )
+                                            },
+                                    )
                                 }
                             }
                         }

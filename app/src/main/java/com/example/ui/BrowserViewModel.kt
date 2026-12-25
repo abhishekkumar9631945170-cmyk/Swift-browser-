@@ -29,13 +29,16 @@ import com.example.data.START_PAGE_URL
 import com.example.data.SearchEngine
 import com.example.data.ThemeMode
 import com.example.data.WorldWebApp
+import com.example.data.findWorldLanguage
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.BrowserDatabase
 import com.example.data.local.CustomWebAppEntity
 import com.example.data.local.DownloadEntity
 import com.example.data.local.HistoryEntity
+import com.example.data.local.ReadingListEntity
 import com.example.data.local.SavedPasswordEntity
 import com.example.data.local.StudioProjectEntity
+import com.example.data.PasswordHealthSummary
 import com.example.data.isDirectWebUrl
 import com.example.data.resolveInputToUrl
 import kotlinx.coroutines.CancellationException
@@ -91,6 +94,9 @@ data class BrowserUiState(
     val studioStreamCharCount: Int = 0,
     val studioActiveTab: StudioTab = StudioTab.BUILD,
     val studioError: String? = null,
+    // PDF Browser Completeness Upgrades
+    val recentlyClosedTabs: List<BrowserTab> = emptyList(),
+    val blockedAdsTotal: Int = 0,
 ) {
     val activeTab: BrowserTab
         get() = tabs.getOrElse(activeTabIndex) { tabs.firstOrNull() ?: BrowserTab() }
@@ -151,6 +157,13 @@ class BrowserViewModel(
             initialValue = emptyList(),
         )
 
+    val readingList: StateFlow<List<ReadingListEntity>> = repository.readingList
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList(),
+        )
+
     private val _uiState = MutableStateFlow(BrowserUiState())
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
@@ -183,6 +196,7 @@ class BrowserViewModel(
                         },
                         initialRouteResolved = true,
                         answerMessages = if (state.answerMessages.isEmpty()) savedAi else state.answerMessages,
+                        lensTargetLanguage = prefs.appLanguage,
                     )
                 }
             }
@@ -302,6 +316,69 @@ class BrowserViewModel(
         }
     }
 
+    fun setAppLanguage(language: String) {
+        val clean = language.trim().ifEmpty { "English" }
+        val langInfo = findWorldLanguage(clean)
+        viewModelScope.launch {
+            repository.setAppLanguage(langInfo.name)
+            _uiState.update {
+                it.copy(
+                    lensTargetLanguage = langInfo.name,
+                    snackbarMessage = "${langInfo.flag} Language set to ${langInfo.name}",
+                )
+            }
+        }
+    }
+
+    fun setAdBlockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAdBlockEnabled(enabled)
+            _uiState.update {
+                it.copy(snackbarMessage = if (enabled) "Ad & tracker blocker enabled" else "Ad blocker paused")
+            }
+        }
+    }
+
+    fun setForceDarkWebEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setForceDarkWebEnabled(enabled)
+            _uiState.update {
+                it.copy(
+                    pendingReloadToken = it.pendingReloadToken + 1,
+                    snackbarMessage = if (enabled) "Force Dark Web enabled" else "Force Dark Web disabled",
+                )
+            }
+        }
+    }
+
+    fun setAddressBarAtBottom(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAddressBarAtBottom(enabled)
+            _uiState.update {
+                it.copy(snackbarMessage = if (enabled) "Address bar moved to bottom" else "Address bar moved to top")
+            }
+        }
+    }
+
+    fun setBlockThirdPartyCookies(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setBlockThirdPartyCookies(enabled)
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (enabled) {
+                        "3rd-party cookies blocked (some SSO logins may need it off)"
+                    } else {
+                        "3rd-party cookies allowed for sign-in"
+                    },
+                )
+            }
+        }
+    }
+
+    fun incrementBlockedAds() {
+        _uiState.update { it.copy(blockedAdsTotal = it.blockedAdsTotal + 1) }
+    }
+
     fun clearSelectedBrowsingData(
         clearHistory: Boolean,
         clearDownloads: Boolean,
@@ -399,6 +476,7 @@ class BrowserViewModel(
                     mode = activeMode,
                     style = activeStyle,
                     concise = useConcise,
+                    preferredLanguage = preferences.value.appLanguage,
                     attachedImage = attachedImage,
                 ).collect { partialText ->
                     latestText = partialText
@@ -584,6 +662,7 @@ class BrowserViewModel(
                 answerRepository.streamStudioApp(
                     prompt = prompt,
                     currentHtml = existingHtml,
+                    preferredLanguage = preferences.value.appLanguage,
                 ).collect { accumulated ->
                     latestRaw = accumulated
                     val parsed = parseStudioOutput(accumulated)
@@ -850,6 +929,28 @@ class BrowserViewModel(
 
     fun decryptPassword(encryptedPayload: String): String = repository.decryptPassword(encryptedPayload)
 
+    fun computePasswordHealth(entries: List<SavedPasswordEntity>): PasswordHealthSummary {
+        if (entries.isEmpty()) return PasswordHealthSummary(0, 0, 0, 0)
+        val decryptedList = entries.map { runCatching { repository.decryptPassword(it.encryptedPassword) }.getOrDefault("") }
+        val freq = decryptedList.filter { it.isNotEmpty() }.groupingBy { it }.eachCount()
+        var weak = 0
+        var reused = 0
+        var strong = 0
+        decryptedList.forEach { pw ->
+            val isWeak = pw.length < 8 || pw.all { it.isLetter() } || pw.all { it.isDigit() }
+            val isReused = (freq[pw] ?: 0) > 1
+            if (isWeak) weak++
+            if (isReused) reused++
+            if (!isWeak && !isReused) strong++
+        }
+        return PasswordHealthSummary(
+            totalCount = entries.size,
+            weakCount = weak,
+            reusedCount = reused,
+            strongCount = strong,
+        )
+    }
+
     // ---- Browser Navigation & Tabs ----
 
     fun submitAddress(input: String, openInNewTab: Boolean = false) {
@@ -959,7 +1060,7 @@ class BrowserViewModel(
         }
     }
 
-    fun translateExtractedText(pageText: String, targetLanguage: String = "Hindi") {
+    fun translateExtractedText(pageText: String, targetLanguage: String = preferences.value.appLanguage) {
         val tab = uiState.value.activeTab
         if (tab.isStartPage) return
         val clean = pageText.trim()
@@ -1107,6 +1208,7 @@ class BrowserViewModel(
         _uiState.update { state ->
             val idx = state.tabs.indexOfFirst { it.id == tabId }
             if (idx < 0) return@update state
+            val closedTab = state.tabs[idx]
             lastRecordedUrlByTab.remove(tabId)
             val updated = state.tabs.toMutableList().apply { removeAt(idx) }
             if (updated.isEmpty()) {
@@ -1117,19 +1219,145 @@ class BrowserViewModel(
                 idx < state.activeTabIndex -> state.activeTabIndex - 1
                 else -> state.activeTabIndex
             }.coerceIn(0, updated.lastIndex)
-            state.copy(tabs = updated, activeTabIndex = nextIndex)
+            val nextClosed = if (!closedTab.isIncognito && !closedTab.isStartPage) {
+                (listOf(closedTab.copy(isLoading = false, progress = 0)) + state.recentlyClosedTabs).take(10)
+            } else {
+                state.recentlyClosedTabs
+            }
+            state.copy(
+                tabs = updated,
+                activeTabIndex = nextIndex,
+                recentlyClosedTabs = nextClosed,
+                snackbarMessage = if (!closedTab.isIncognito && !closedTab.isStartPage) "Tab closed" else state.snackbarMessage,
+            )
+        }
+    }
+
+    fun reopenLastClosedTab() {
+        _uiState.update { state ->
+            val last = state.recentlyClosedTabs.firstOrNull() ?: return@update state
+            val restored = last.copy(
+                id = java.util.UUID.randomUUID().toString(),
+                isLoading = true,
+                progress = 10,
+                lastUpdated = System.currentTimeMillis(),
+            )
+            val updated = state.tabs + restored
+            state.copy(
+                tabs = updated,
+                activeTabIndex = updated.lastIndex,
+                recentlyClosedTabs = state.recentlyClosedTabs.drop(1),
+                destination = AppDestination.Browser,
+                backStack = emptyList(),
+                pendingUrlToLoad = restored.url,
+                pendingUrlToken = state.pendingUrlToken + 1,
+                snackbarMessage = "Restored ${restored.displayHost}",
+            )
+        }
+    }
+
+    fun duplicateTab(tabId: String) {
+        _uiState.update { state ->
+            val source = state.tabs.firstOrNull { it.id == tabId } ?: return@update state
+            val copy = source.copy(
+                id = java.util.UUID.randomUUID().toString(),
+                isPinned = false,
+                lastUpdated = System.currentTimeMillis(),
+            )
+            val updated = state.tabs + copy
+            state.copy(
+                tabs = updated,
+                activeTabIndex = updated.lastIndex,
+                destination = AppDestination.Browser,
+                backStack = emptyList(),
+                pendingUrlToLoad = if (!copy.isStartPage) copy.url else null,
+                pendingUrlToken = if (!copy.isStartPage) state.pendingUrlToken + 1 else state.pendingUrlToken,
+                snackbarMessage = "Tab duplicated",
+            )
+        }
+    }
+
+    fun togglePinTab(tabId: String) {
+        _uiState.update { state ->
+            val updated = state.tabs.map { tab ->
+                if (tab.id == tabId) tab.copy(isPinned = !tab.isPinned) else tab
+            }
+            val nowPinned = updated.firstOrNull { it.id == tabId }?.isPinned == true
+            state.copy(
+                tabs = updated,
+                snackbarMessage = if (nowPinned) "Tab pinned to top" else "Tab unpinned",
+            )
+        }
+    }
+
+    fun setTabGroupColor(tabId: String, colorHex: Long?) {
+        _uiState.update { state ->
+            val updated = state.tabs.map { tab ->
+                if (tab.id == tabId) tab.copy(groupColorHex = colorHex) else tab
+            }
+            state.copy(tabs = updated)
         }
     }
 
     fun closeAllTabs() {
+        val closable = _uiState.value.tabs.filter { !it.isIncognito && !it.isStartPage }
         lastRecordedUrlByTab.clear()
         _uiState.update { state ->
             state.copy(
                 tabs = listOf(BrowserTab()),
                 activeTabIndex = 0,
+                recentlyClosedTabs = (closable + state.recentlyClosedTabs).take(10),
                 destination = AppDestination.Browser,
                 backStack = emptyList(),
             )
+        }
+    }
+
+    // ---- Reading List & Offline Webpages ----
+
+    fun savePageToReadingList(
+        title: String,
+        url: String,
+        excerpt: String = "",
+        offlineHtml: String = "",
+    ) {
+        if (url.isBlank() || url == START_PAGE_URL) return
+        viewModelScope.launch {
+            repository.saveToReadingList(
+                title = title,
+                url = url,
+                excerpt = excerpt,
+                offlineHtml = offlineHtml,
+            )
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (offlineHtml.isNotBlank()) {
+                        "Saved to Reading List (Offline ready)"
+                    } else {
+                        "Saved to Reading List"
+                    },
+                )
+            }
+        }
+    }
+
+    fun toggleReadingItemRead(id: Long, isRead: Boolean) {
+        viewModelScope.launch {
+            repository.setReadingItemRead(id, isRead)
+        }
+    }
+
+    fun deleteReadingItem(id: Long) {
+        viewModelScope.launch {
+            repository.deleteReadingItemById(id)
+            _uiState.update { it.copy(snackbarMessage = "Removed from Reading List") }
+        }
+    }
+
+    fun clearReadingList() {
+        viewModelScope.launch {
+            repository.clearReadingList()
+            _uiState.update { it.copy(snackbarMessage = "Reading List cleared") }
         }
     }
 

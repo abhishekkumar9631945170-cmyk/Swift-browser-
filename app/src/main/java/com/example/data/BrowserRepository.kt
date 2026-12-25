@@ -6,6 +6,7 @@ import com.example.data.local.BrowserDao
 import com.example.data.local.CustomWebAppEntity
 import com.example.data.local.DownloadEntity
 import com.example.data.local.HistoryEntity
+import com.example.data.local.ReadingListEntity
 import com.example.data.local.SavedPasswordEntity
 import com.example.data.local.StudioProjectEntity
 import com.example.data.security.PasswordCrypto
@@ -23,6 +24,7 @@ class BrowserRepository(
     val customWebApps: Flow<List<CustomWebAppEntity>> = dao.observeCustomWebApps()
     val aiMessages: Flow<List<AiMessageEntity>> = dao.observeAiMessages()
     val studioProjects: Flow<List<StudioProjectEntity>> = dao.observeStudioProjects()
+    val readingList: Flow<List<ReadingListEntity>> = dao.observeReadingList()
 
     suspend fun seedStarterBookmarksIfNeeded(alreadySeeded: Boolean) {
         if (alreadySeeded) return
@@ -159,6 +161,16 @@ class BrowserRepository(
 
     suspend fun setTextZoomPercent(percent: Int) = prefsRepo.setTextZoomPercent(percent)
 
+    suspend fun setAppLanguage(language: String) = prefsRepo.setAppLanguage(language)
+
+    suspend fun setAdBlockEnabled(enabled: Boolean) = prefsRepo.setAdBlockEnabled(enabled)
+
+    suspend fun setForceDarkWebEnabled(enabled: Boolean) = prefsRepo.setForceDarkWebEnabled(enabled)
+
+    suspend fun setAddressBarAtBottom(enabled: Boolean) = prefsRepo.setAddressBarAtBottom(enabled)
+
+    suspend fun setBlockThirdPartyCookies(enabled: Boolean) = prefsRepo.setBlockThirdPartyCookies(enabled)
+
     suspend fun addCustomWebApp(
         name: String,
         url: String,
@@ -233,4 +245,34 @@ class BrowserRepository(
     }
 
     suspend fun deleteStudioProjectById(id: Long) = dao.deleteStudioProjectById(id)
+
+    suspend fun saveToReadingList(
+        title: String,
+        url: String,
+        excerpt: String = "",
+        offlineHtml: String = "",
+    ): Long {
+        val cleanUrl = if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
+            url.trim()
+        } else {
+            "https://${url.trim()}"
+        }
+        val cleanTitle = title.trim().ifEmpty { extractDomain(cleanUrl) }
+        return dao.insertReadingItem(
+            ReadingListEntity(
+                title = cleanTitle.take(120),
+                url = cleanUrl,
+                excerpt = excerpt.trim().take(400),
+                // Cap snapshot size to keep SQLite row safely under Android CursorWindow limits
+                offlineHtml = offlineHtml.take(280_000),
+                isRead = false,
+            ),
+        )
+    }
+
+    suspend fun setReadingItemRead(id: Long, isRead: Boolean) = dao.setReadingItemRead(id, isRead)
+
+    suspend fun deleteReadingItemById(id: Long) = dao.deleteReadingItemById(id)
+
+    suspend fun clearReadingList() = dao.clearReadingList()
 }

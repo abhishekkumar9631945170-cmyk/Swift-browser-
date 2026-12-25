@@ -1,9 +1,11 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -42,6 +44,7 @@ import com.example.ui.screens.CameraLensScreen
 import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.PasswordsScreen
+import com.example.ui.screens.ReadingListScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SetupScreen
 import com.example.ui.screens.SwiftStudioScreen
@@ -50,32 +53,65 @@ import com.example.ui.theme.SwiftBrowseTheme
 import androidx.compose.ui.graphics.Color
 
 class MainActivity : ComponentActivity() {
+    private val pendingExternalUrl = mutableStateOf<String?>(null)
+    private val pendingShortcutLaunch = mutableStateOf<Triple<String, String, Boolean>?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // Configure Firebase App Check with launch intent before UI or Firebase calls.
         configureAppCheck(this, intent)
+        consumeLaunchIntent(intent)
 
         enableEdgeToEdge()
         setContent {
             val viewModel: BrowserViewModel = viewModel(
                 factory = BrowserViewModel.factory(application),
             )
-            val launchUrl = intent?.getStringExtra(EXTRA_LAUNCH_URL)
-            val launchName = intent?.getStringExtra(EXTRA_LAUNCH_APP_NAME)
-            val launchDesktop = intent?.getBooleanExtra(EXTRA_LAUNCH_DESKTOP, false) ?: false
-            LaunchedEffect(launchUrl) {
-                if (!launchUrl.isNullOrBlank()) {
-                    viewModel.openWebApp(
-                        name = launchName.orEmpty(),
-                        url = launchUrl,
-                        desktopPreferred = launchDesktop,
-                        asAppMode = true,
-                    )
-                    intent?.removeExtra(EXTRA_LAUNCH_URL)
-                }
+            val shortcutLaunch by pendingShortcutLaunch
+            LaunchedEffect(shortcutLaunch) {
+                val launch = shortcutLaunch ?: return@LaunchedEffect
+                viewModel.openWebApp(
+                    name = launch.first,
+                    url = launch.second,
+                    desktopPreferred = launch.third,
+                    asAppMode = true,
+                )
+                pendingShortcutLaunch.value = null
+            }
+            val externalUrl by pendingExternalUrl
+            LaunchedEffect(externalUrl) {
+                val url = externalUrl ?: return@LaunchedEffect
+                viewModel.submitAddress(url, openInNewTab = true)
+                pendingExternalUrl.value = null
             }
             SwiftBrowseApp(viewModel = viewModel)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeLaunchIntent(intent)
+    }
+
+    private fun consumeLaunchIntent(incoming: Intent?) {
+        if (incoming == null) return
+        val launchUrl = incoming.getStringExtra(EXTRA_LAUNCH_URL)
+        if (!launchUrl.isNullOrBlank()) {
+            val launchName = incoming.getStringExtra(EXTRA_LAUNCH_APP_NAME).orEmpty()
+            val launchDesktop = incoming.getBooleanExtra(EXTRA_LAUNCH_DESKTOP, false)
+            pendingShortcutLaunch.value = Triple(launchName, launchUrl, launchDesktop)
+            incoming.removeExtra(EXTRA_LAUNCH_URL)
+            return
+        }
+        if (incoming.action == Intent.ACTION_VIEW) {
+            val data = incoming.data
+            val scheme = data?.scheme?.lowercase()
+            if (scheme == "http" || scheme == "https") {
+                pendingExternalUrl.value = data.toString()
+                incoming.data = null
+            }
         }
     }
 }
@@ -90,6 +126,8 @@ fun SwiftBrowseApp(viewModel: BrowserViewModel) {
     val passwords by viewModel.passwords.collectAsStateWithLifecycle()
     val customWebApps by viewModel.customWebApps.collectAsStateWithLifecycle()
     val studioProjects by viewModel.studioProjects.collectAsStateWithLifecycle()
+    val readingList by viewModel.readingList.collectAsStateWithLifecycle()
+    val passwordHealth = remember(passwords) { viewModel.computePasswordHealth(passwords) }
 
     val allWorldApps = remember(customWebApps) {
         customWebApps.map { entity ->
@@ -158,11 +196,17 @@ fun SwiftBrowseApp(viewModel: BrowserViewModel) {
                         historyCount = history.size,
                         downloadsCount = downloads.size,
                         passwordsCount = passwords.size,
+                        readingListCount = readingList.size,
                         studioProjectsCount = studioProjects.size,
                         savedPasswords = passwords,
                         onDecryptPassword = viewModel::decryptPassword,
                         isDarkMode = isDarkMode,
                         onToggleDarkMode = { viewModel.toggleDarkModeQuickly(isDarkMode) },
+                        onToggleAdBlock = { viewModel.setAdBlockEnabled(!preferences.adBlockEnabled) },
+                        onToggleForceDarkWeb = { viewModel.setForceDarkWebEnabled(!preferences.forceDarkWebEnabled) },
+                        onToggleAddressBarBottom = { viewModel.setAddressBarAtBottom(!preferences.addressBarAtBottom) },
+                        onAdBlocked = viewModel::incrementBlockedAds,
+                        onSaveToReadingList = viewModel::savePageToReadingList,
                         onSearchSubmit = { query -> viewModel.submitAddress(query) },
                         onAskQuestion = { prompt -> viewModel.openAskScreen(prompt) },
                         onOpenStudio = { viewModel.openStudio() },
@@ -184,6 +228,7 @@ fun SwiftBrowseApp(viewModel: BrowserViewModel) {
                         onSetTextZoom = viewModel::setTextZoomPercent,
                         onClearBrowsingData = viewModel::clearSelectedBrowsingData,
                         onSelectSearchEngine = viewModel::setSearchEngine,
+                        onSelectAppLanguage = viewModel::setAppLanguage,
                         onNavigate = viewModel::navigateTo,
                         onOpenSetupGuide = viewModel::openSetupGuide,
                         onWebProgress = viewModel::onWebPageProgress,
@@ -196,8 +241,13 @@ fun SwiftBrowseApp(viewModel: BrowserViewModel) {
                     AppDestination.Tabs -> TabsScreen(
                         tabs = uiState.tabs,
                         activeTabIndex = uiState.activeTabIndex,
+                        recentlyClosedCount = uiState.recentlyClosedTabs.size,
                         onSelectTab = viewModel::selectTab,
                         onCloseTab = viewModel::closeTab,
+                        onDuplicateTab = viewModel::duplicateTab,
+                        onTogglePinTab = viewModel::togglePinTab,
+                        onSetTabGroupColor = viewModel::setTabGroupColor,
+                        onReopenClosedTab = viewModel::reopenLastClosedTab,
                         onCloseAll = viewModel::closeAllTabs,
                         onNewTab = { isIncognito -> viewModel.openNewTab(isIncognito = isIncognito) },
                         onBack = viewModel::navigateBack,
@@ -208,6 +258,15 @@ fun SwiftBrowseApp(viewModel: BrowserViewModel) {
                         onOpenUrl = { url -> viewModel.submitAddress(url) },
                         onAddBookmark = viewModel::addBookmark,
                         onDeleteBookmark = viewModel::deleteBookmark,
+                        onBack = viewModel::navigateBack,
+                    )
+
+                    AppDestination.ReadingList -> ReadingListScreen(
+                        items = readingList,
+                        onOpenLiveUrl = { url -> viewModel.submitAddress(url) },
+                        onToggleRead = viewModel::toggleReadingItemRead,
+                        onDelete = viewModel::deleteReadingItem,
+                        onClearAll = viewModel::clearReadingList,
                         onBack = viewModel::navigateBack,
                     )
 
@@ -228,6 +287,7 @@ fun SwiftBrowseApp(viewModel: BrowserViewModel) {
 
                     AppDestination.Passwords -> PasswordsScreen(
                         passwords = passwords,
+                        healthSummary = passwordHealth,
                         prefillTitle = uiState.prefillPasswordTitle,
                         prefillUrl = uiState.prefillPasswordUrl,
                         onConsumePrefill = viewModel::consumePasswordPrefill,
@@ -243,10 +303,12 @@ fun SwiftBrowseApp(viewModel: BrowserViewModel) {
                         messages = uiState.answerMessages,
                         answerMode = uiState.answerMode,
                         aiStyle = uiState.aiStyle,
+                        appLanguage = preferences.appLanguage,
                         isAnswering = uiState.isAnswering,
                         lastAskedQuery = uiState.lastAskedQuery,
                         onSelectMode = viewModel::setAnswerMode,
                         onSelectAiStyle = viewModel::setAiStyle,
+                        onSelectAppLanguage = viewModel::setAppLanguage,
                         onAskQuestion = { question, bitmap ->
                             viewModel.askQuestion(
                                 rawQuestion = question,
@@ -268,10 +330,12 @@ fun SwiftBrowseApp(viewModel: BrowserViewModel) {
                         messages = uiState.studioMessages,
                         savedProjects = studioProjects,
                         activeTab = uiState.studioActiveTab,
+                        appLanguage = preferences.appLanguage,
                         isGenerating = uiState.studioIsGenerating,
                         streamCharCount = uiState.studioStreamCharCount,
                         errorMessage = uiState.studioError,
                         onSelectTab = viewModel::setStudioTab,
+                        onSelectAppLanguage = viewModel::setAppLanguage,
                         onGenerate = viewModel::generateStudioApp,
                         onNewProject = viewModel::createNewStudioProject,
                         onSelectProject = viewModel::loadStudioProject,
@@ -319,15 +383,22 @@ fun SwiftBrowseApp(viewModel: BrowserViewModel) {
                     AppDestination.Settings -> SettingsScreen(
                         preferences = preferences,
                         bookmarksCount = bookmarks.size,
+                        readingListCount = readingList.size,
+                        blockedAdsTotal = uiState.blockedAdsTotal,
                         historyCount = history.size,
                         downloadsCount = downloads.size,
                         passwordsCount = passwords.size,
                         onSelectTheme = viewModel::setThemeMode,
                         onSelectSearchEngine = viewModel::setSearchEngine,
+                        onSelectAppLanguage = viewModel::setAppLanguage,
                         onToggleJavaScript = viewModel::setJavaScriptEnabled,
                         onToggleOpenInNewTab = viewModel::setOpenShortcutsInNewTab,
                         onToggleBlockPopups = viewModel::setBlockPopups,
                         onToggleSafeBrowsing = viewModel::setSafeBrowsingEnabled,
+                        onToggleAdBlock = viewModel::setAdBlockEnabled,
+                        onToggleForceDarkWeb = viewModel::setForceDarkWebEnabled,
+                        onToggleAddressBarBottom = viewModel::setAddressBarAtBottom,
+                        onToggleBlockThirdPartyCookies = viewModel::setBlockThirdPartyCookies,
                         onSetTextZoom = viewModel::setTextZoomPercent,
                         onClearBrowsingData = viewModel::clearSelectedBrowsingData,
                         onOpenSetupGuide = viewModel::openSetupGuide,

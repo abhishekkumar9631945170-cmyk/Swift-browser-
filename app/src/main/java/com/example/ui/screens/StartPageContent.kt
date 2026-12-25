@@ -29,10 +29,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
@@ -61,6 +64,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -74,26 +78,33 @@ import com.example.data.DefaultQuickShortcuts
 import com.example.data.QuickShortcut
 import com.example.data.SearchEngine
 import com.example.data.WorldWebApp
+import com.example.data.evaluateInlineMath
 import com.example.data.extractDomain
+import com.example.data.localizedStringsFor
 import com.example.data.local.BookmarkEntity
 import com.example.data.looksLikeQuestion
+import com.example.ui.components.LanguageChipButton
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SwiftBrandMark
 
 @Composable
 fun StartPageContent(
     searchEngine: SearchEngine,
+    appLanguage: String,
     pinnedApps: List<WorldWebApp>,
     totalAppsCount: Int,
     bookmarks: List<BookmarkEntity>,
     historyCount: Int,
     downloadsCount: Int,
     passwordsCount: Int,
+    readingListCount: Int = 0,
+    blockedAdsTotal: Int = 0,
     studioProjectsCount: Int,
     isDarkMode: Boolean,
     isIncognito: Boolean,
     openShortcutsInNewTab: Boolean,
     onToggleDarkMode: () -> Unit,
+    onOpenLanguagePicker: () -> Unit,
     onSearchSubmit: (String) -> Unit,
     onVoiceSearch: () -> Unit,
     onAskQuestion: (String?) -> Unit,
@@ -104,13 +115,18 @@ fun StartPageContent(
     onOpenWebApp: (WorldWebApp) -> Unit,
     onOpenUrl: (String, Boolean) -> Unit,
     onOpenBookmarks: () -> Unit,
+    onOpenReadingList: () -> Unit = {},
     onOpenHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenPasswords: () -> Unit,
     onOpenSettings: () -> Unit,
+    onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var searchText by remember { mutableStateOf("") }
+    val inlineMathAnswer = remember(searchText) { evaluateInlineMath(searchText) }
+    val l10n = remember(appLanguage) { localizedStringsFor(appLanguage) }
     val primary = if (isIncognito) Color(0xFF94A3B8) else MaterialTheme.colorScheme.primary
     val secondary = if (isIncognito) Color(0xFF475569) else MaterialTheme.colorScheme.secondary
     val pageBackground = if (isIncognito) Color(0xFF0B0E14) else MaterialTheme.colorScheme.background
@@ -172,7 +188,7 @@ fun StartPageContent(
                     }
                 } else {
                     Text(
-                        text = stringResource(R.string.tagline),
+                        text = l10n.tagline,
                         style = MaterialTheme.typography.labelLarge,
                         color = mutedColor,
                         modifier = Modifier.weight(1f),
@@ -180,6 +196,13 @@ fun StartPageContent(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Spacer(Modifier.width(8.dp))
+                LanguageChipButton(
+                    languageName = appLanguage,
+                    onClick = onOpenLanguagePicker,
+                    testTag = "start_language_picker_chip",
+                )
+                Spacer(Modifier.width(4.dp))
                 IconButton(
                     onClick = onToggleDarkMode,
                     modifier = Modifier.testTag("start_dark_mode_toggle"),
@@ -301,7 +324,7 @@ fun StartPageContent(
                     ) {
                         if (searchText.isEmpty()) {
                             Text(
-                                text = stringResource(R.string.search_hint),
+                                text = l10n.searchHint,
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -380,6 +403,52 @@ fun StartPageContent(
             }
 
             Spacer(Modifier.height(10.dp))
+
+            if (inlineMathAnswer != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("Answer", inlineMathAnswer))
+                            onNotify("Copied = $inlineMathAnswer")
+                        }
+                        .testTag("omnibox_math_result_card"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Calculate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "= $inlineMathAnswer",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Copy result",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
 
             // Dual Action Row: Search Engine info + Instant Answer ("Ask") CTA
             Row(
@@ -466,7 +535,7 @@ fun StartPageContent(
 
             // World Web Apps Launcher Strip ("Run any app worldwide")
             SectionHeader(
-                title = stringResource(R.string.all_apps_title),
+                title = l10n.worldApps,
                 actionLabel = "All ($totalAppsCount)",
                 onAction = onOpenAllApps,
             )
@@ -556,25 +625,27 @@ fun StartPageContent(
             Spacer(Modifier.height(22.dp))
 
             // Quick Shortcuts 4x2 Grid
-            SectionHeader(title = stringResource(R.string.quick_shortcuts))
+            SectionHeader(title = l10n.quickShortcuts)
             Spacer(Modifier.height(12.dp))
             val firstRow = DefaultQuickShortcuts.take(4)
             val secondRow = DefaultQuickShortcuts.drop(4).take(4)
             ShortcutRow(
                 shortcuts = firstRow,
+                isDarkMode = isDarkMode || isIncognito,
                 onClick = { onOpenUrl(it.url, openShortcutsInNewTab) },
             )
             Spacer(Modifier.height(12.dp))
             ShortcutRow(
                 shortcuts = secondRow,
+                isDarkMode = isDarkMode || isIncognito,
                 onClick = { onOpenUrl(it.url, openShortcutsInNewTab) },
             )
 
             if (bookmarks.isNotEmpty()) {
                 Spacer(Modifier.height(26.dp))
                 SectionHeader(
-                    title = stringResource(R.string.pinned_bookmarks),
-                    actionLabel = stringResource(R.string.see_all),
+                    title = l10n.bookmarks,
+                    actionLabel = l10n.seeAll,
                     onAction = onOpenBookmarks,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -594,7 +665,7 @@ fun StartPageContent(
             Spacer(Modifier.height(26.dp))
 
             // Library & Setup Grid
-            SectionHeader(title = stringResource(R.string.quick_tools))
+            SectionHeader(title = l10n.libraryTools)
             Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -602,7 +673,7 @@ fun StartPageContent(
             ) {
                 LibraryToolCard(
                     icon = Icons.Rounded.AutoAwesome,
-                    title = stringResource(R.string.tool_ask),
+                    title = l10n.askAiTitle,
                     meta = "Chat, write & photo",
                     accent = MaterialTheme.colorScheme.primary,
                     onClick = { onAskQuestion(null) },
@@ -611,7 +682,7 @@ fun StartPageContent(
                 )
                 LibraryToolCard(
                     icon = Icons.Rounded.Key,
-                    title = stringResource(R.string.tool_passwords),
+                    title = l10n.passwordsLabel,
                     meta = if (passwordsCount == 0) "Encrypted" else "$passwordsCount logins",
                     accent = MaterialTheme.colorScheme.secondary,
                     onClick = onOpenPasswords,
@@ -626,7 +697,7 @@ fun StartPageContent(
             ) {
                 LibraryToolCard(
                     icon = Icons.Rounded.Bookmarks,
-                    title = stringResource(R.string.tool_bookmarks),
+                    title = l10n.bookmarks,
                     meta = "${bookmarks.size} saved",
                     accent = MaterialTheme.colorScheme.primary,
                     onClick = onOpenBookmarks,
@@ -635,7 +706,7 @@ fun StartPageContent(
                 )
                 LibraryToolCard(
                     icon = Icons.Rounded.History,
-                    title = stringResource(R.string.tool_history),
+                    title = l10n.historyLabel,
                     meta = if (historyCount == 0) "Empty" else "$historyCount visited",
                     accent = MaterialTheme.colorScheme.secondary,
                     onClick = onOpenHistory,
@@ -650,7 +721,7 @@ fun StartPageContent(
             ) {
                 LibraryToolCard(
                     icon = Icons.Rounded.Download,
-                    title = stringResource(R.string.tool_downloads),
+                    title = l10n.downloadsLabel,
                     meta = if (downloadsCount == 0) "No files" else "$downloadsCount files",
                     accent = MaterialTheme.colorScheme.tertiary,
                     onClick = onOpenDownloads,
@@ -659,11 +730,35 @@ fun StartPageContent(
                 )
                 LibraryToolCard(
                     icon = Icons.Rounded.Tune,
-                    title = stringResource(R.string.tool_setup),
-                    meta = "Theme & search",
+                    title = l10n.settingsLabel,
+                    meta = "Theme & language",
                     accent = MaterialTheme.colorScheme.primary,
                     onClick = onOpenSettings,
                     testTag = "tool_settings_card",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                LibraryToolCard(
+                    icon = Icons.Rounded.AutoStories,
+                    title = "Reading List",
+                    meta = if (readingListCount == 0) "Read offline" else "$readingListCount saved",
+                    accent = MaterialTheme.colorScheme.secondary,
+                    onClick = onOpenReadingList,
+                    testTag = "tool_reading_list_card",
+                    modifier = Modifier.weight(1f),
+                )
+                LibraryToolCard(
+                    icon = Icons.Rounded.Shield,
+                    title = "Swift Shield",
+                    meta = "$blockedAdsTotal blocked",
+                    accent = MaterialTheme.colorScheme.primary,
+                    onClick = onOpenSettings,
+                    testTag = "tool_shield_card",
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -688,15 +783,15 @@ fun StartPageContent(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = stringResource(R.string.studio_title),
+                            text = l10n.studioTitle,
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
                             text = if (studioProjectsCount > 0) {
-                                "Build websites & apps with AI • $studioProjectsCount saved"
+                                "${l10n.studioDesc} • $studioProjectsCount"
                             } else {
-                                "Build live websites, apps & games with AI"
+                                l10n.studioDesc
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -720,7 +815,7 @@ fun StartPageContent(
             Spacer(Modifier.height(12.dp))
             LibraryToolCard(
                 icon = Icons.Rounded.Dashboard,
-                title = "Consoles & Admin Accounts",
+                title = l10n.consolesTitle,
                 meta = "Play, Cloud, Firebase, Search, AWS, Analytics, Meta & more",
                 accent = MaterialTheme.colorScheme.tertiary,
                 onClick = onOpenConsoles,
@@ -736,6 +831,7 @@ fun StartPageContent(
 @Composable
 private fun ShortcutRow(
     shortcuts: List<QuickShortcut>,
+    isDarkMode: Boolean,
     onClick: (QuickShortcut) -> Unit,
 ) {
     Row(
@@ -743,6 +839,11 @@ private fun ShortcutRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         shortcuts.forEach { shortcut ->
+            val iconColor = if (isDarkMode && shortcut.color.luminance() < 0.12f) {
+                Color(0xFF93C5FD)
+            } else {
+                shortcut.color
+            }
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -762,13 +863,13 @@ private fun ShortcutRow(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(shortcut.color.copy(alpha = 0.11f)),
+                            .background(iconColor.copy(alpha = 0.15f)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = shortcut.monogram,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = shortcut.color,
+                            color = iconColor,
                         )
                     }
                 }

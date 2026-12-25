@@ -23,14 +23,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.SettingsBrightness
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -58,10 +66,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AllWorldLanguages
 import com.example.data.AppDestination
 import com.example.data.BrowserPreferences
 import com.example.data.SearchEngine
 import com.example.data.ThemeMode
+import com.example.data.findWorldLanguage
+import com.example.data.localizedStringsFor
+import com.example.ui.components.GlobalLanguagePickerSheet
+import com.example.ui.components.LanguageScriptIconBadge
 import com.example.ui.components.SubScreenTopBar
 import com.example.ui.components.SwiftBrandMark
 
@@ -70,15 +83,22 @@ import com.example.ui.components.SwiftBrandMark
 fun SettingsScreen(
     preferences: BrowserPreferences,
     bookmarksCount: Int,
+    readingListCount: Int = 0,
+    blockedAdsTotal: Int = 0,
     historyCount: Int,
     downloadsCount: Int,
     passwordsCount: Int,
     onSelectTheme: (ThemeMode) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
+    onSelectAppLanguage: (String) -> Unit,
     onToggleJavaScript: (Boolean) -> Unit,
     onToggleOpenInNewTab: (Boolean) -> Unit,
     onToggleBlockPopups: (Boolean) -> Unit,
     onToggleSafeBrowsing: (Boolean) -> Unit,
+    onToggleAdBlock: (Boolean) -> Unit = {},
+    onToggleForceDarkWeb: (Boolean) -> Unit = {},
+    onToggleAddressBarBottom: (Boolean) -> Unit = {},
+    onToggleBlockThirdPartyCookies: (Boolean) -> Unit = {},
     onSetTextZoom: (Int) -> Unit,
     onClearBrowsingData: (Boolean, Boolean, Boolean) -> Unit,
     onOpenSetupGuide: () -> Unit,
@@ -88,7 +108,26 @@ fun SettingsScreen(
 ) {
     BackHandler(onBack = onBack)
     var showEngineSheet by remember { mutableStateOf(false) }
+    var showLanguageSheet by remember { mutableStateOf(false) }
     var showClearDataDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val isDefaultBrowser = remember(context) {
+        runCatching {
+            val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.resolveActivity(
+                    probe,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+            resolved?.activityInfo?.packageName == context.packageName
+        }.getOrDefault(false)
+    }
+    val activeLang = remember(preferences.appLanguage) { findWorldLanguage(preferences.appLanguage) }
+    val l10n = remember(preferences.appLanguage) { localizedStringsFor(preferences.appLanguage) }
 
     Column(
         modifier = modifier
@@ -159,6 +198,44 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         )
                     }
+                }
+            }
+
+            // World Languages Section
+            SettingsSectionLabel(l10n.languageTitle)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { showLanguageSheet = true }
+                    .testTag("settings_language_row"),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, activeLang.accentColor.copy(alpha = 0.35f)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LanguageScriptIconBadge(language = activeLang, size = 46.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${activeLang.name} (${activeLang.nativeLabel})",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "${AllWorldLanguages.size}+ languages • App, AI, Lens & Translate",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = "Change",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
 
@@ -290,6 +367,77 @@ fun SettingsScreen(
                             .height(1.dp)
                             .background(MaterialTheme.colorScheme.outlineVariant),
                     )
+                    SettingsSwitchRow(
+                        title = "Swift Shield (Ad & Tracker Blocker)",
+                        subtitle = "Blocked $blockedAdsTotal trackers/ads this session",
+                        checked = preferences.adBlockEnabled,
+                        onCheckedChange = onToggleAdBlock,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant),
+                    )
+                    SettingsSwitchRow(
+                        title = "Block 3rd-party cookies",
+                        subtitle = "Stronger anti-tracking (turn off if a site SSO login fails)",
+                        checked = preferences.blockThirdPartyCookies,
+                        onCheckedChange = onToggleBlockThirdPartyCookies,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant),
+                    )
+                    SettingsSwitchRow(
+                        title = "Force Dark Websites",
+                        subtitle = "Apply dark contrast styling to bright websites in Dark Mode",
+                        checked = preferences.forceDarkWebEnabled,
+                        onCheckedChange = onToggleForceDarkWeb,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant),
+                    )
+                    SettingsSwitchRow(
+                        title = "Bottom Address Bar",
+                        subtitle = "Move webpage URL bar to bottom for one-handed use",
+                        checked = preferences.addressBarAtBottom,
+                        onCheckedChange = onToggleAddressBarBottom,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant),
+                    )
+                    SettingsLinkRow(
+                        icon = Icons.Rounded.OpenInBrowser,
+                        title = "Default Browser App",
+                        trailing = if (isDefaultBrowser) "Default" else "Set",
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+                            }.onFailure {
+                                runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                            }
+                        },
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant),
+                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -331,6 +479,19 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column {
+                    SettingsLinkRow(
+                        icon = Icons.Rounded.AutoStories,
+                        title = "Reading List & Offline",
+                        trailing = "$readingListCount",
+                        onClick = { onNavigate(AppDestination.ReadingList) },
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant),
+                    )
                     SettingsLinkRow(
                         icon = Icons.Rounded.Bookmarks,
                         title = stringResource(R.string.tool_bookmarks),
@@ -438,6 +599,24 @@ fun SettingsScreen(
                 onSelect = { engine ->
                     onSelectSearchEngine(engine)
                     showEngineSheet = false
+                },
+            )
+        }
+    }
+
+    if (showLanguageSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showLanguageSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            GlobalLanguagePickerSheet(
+                title = l10n.languageTitle,
+                subtitle = l10n.languageSubtitle,
+                selectedLanguage = preferences.appLanguage,
+                onSelect = { language ->
+                    onSelectAppLanguage(language)
+                    showLanguageSheet = false
                 },
             )
         }

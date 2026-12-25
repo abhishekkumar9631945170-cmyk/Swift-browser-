@@ -64,6 +64,8 @@ data class BrowserTab(
     val isDesktopMode: Boolean = false,
     val isAppMode: Boolean = false,
     val appName: String? = null,
+    val isPinned: Boolean = false,
+    val groupColorHex: Long? = null,
     val lastUpdated: Long = System.currentTimeMillis(),
 ) {
     val isStartPage: Boolean
@@ -103,6 +105,7 @@ sealed interface AppDestination {
     data object Browser : AppDestination
     data object Tabs : AppDestination
     data object Bookmarks : AppDestination
+    data object ReadingList : AppDestination
     data object History : AppDestination
     data object Downloads : AppDestination
     data object Passwords : AppDestination

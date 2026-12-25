@@ -89,4 +89,20 @@ interface BrowserDao {
 
     @Query("DELETE FROM studio_projects WHERE id = :id")
     suspend fun deleteStudioProjectById(id: Long)
+
+    // Reading List & Offline Saved Pages
+    @Query("SELECT * FROM reading_list ORDER BY createdAt DESC")
+    fun observeReadingList(): Flow<List<ReadingListEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertReadingItem(item: ReadingListEntity): Long
+
+    @Query("UPDATE reading_list SET isRead = :isRead WHERE id = :id")
+    suspend fun setReadingItemRead(id: Long, isRead: Boolean)
+
+    @Query("DELETE FROM reading_list WHERE id = :id")
+    suspend fun deleteReadingItemById(id: Long)
+
+    @Query("DELETE FROM reading_list")
+    suspend fun clearReadingList()
 }

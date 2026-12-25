@@ -76,3 +76,14 @@ data class StudioProjectEntity(
     val updatedAt: Long = System.currentTimeMillis(),
     val createdAt: Long = System.currentTimeMillis(),
 )
+
+@Entity(tableName = "reading_list")
+data class ReadingListEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val url: String,
+    val excerpt: String = "",
+    val offlineHtml: String = "",
+    val isRead: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+)

@@ -51,11 +51,14 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,10 +82,15 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ai.StudioChatMessage
 import com.example.ai.StudioTab
+import com.example.data.findWorldLanguage
 import com.example.data.local.StudioProjectEntity
+import com.example.data.localizedStringsFor
+import com.example.ui.components.GlobalLanguagePickerSheet
+import com.example.ui.components.LanguageChipButton
 import com.example.ui.components.SwiftBrandMark
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SwiftStudioScreen(
     projectTitle: String,
@@ -91,10 +99,12 @@ fun SwiftStudioScreen(
     messages: List<StudioChatMessage>,
     savedProjects: List<StudioProjectEntity>,
     activeTab: StudioTab,
+    appLanguage: String,
     isGenerating: Boolean,
     streamCharCount: Int,
     errorMessage: String?,
     onSelectTab: (StudioTab) -> Unit,
+    onSelectAppLanguage: (String) -> Unit,
     onGenerate: (String) -> Unit,
     onNewProject: () -> Unit,
     onSelectProject: (StudioProjectEntity) -> Unit,
@@ -109,6 +119,9 @@ fun SwiftStudioScreen(
     var promptInput by remember { mutableStateOf("") }
     var showProjectsSheet by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
+    var showLanguageSheet by remember { mutableStateOf(false) }
+    val l10n = remember(appLanguage) { localizedStringsFor(appLanguage) }
+    val activeLang = remember(appLanguage) { findWorldLanguage(appLanguage) }
     var desktopPreview by remember { mutableStateOf(false) }
     var isFullscreenPreview by remember { mutableStateOf(false) }
     var previewReloadToken by remember { mutableIntStateOf(0) }
@@ -509,9 +522,15 @@ fun SwiftStudioScreen(
                                         )
                                     }
                                     Text(
-                                        text = if (htmlCode.isBlank()) "Create mode" else "Edit mode",
+                                        text = if (htmlCode.isBlank()) "Create" else "Edit",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    LanguageChipButton(
+                                        languageName = appLanguage,
+                                        onClick = { showLanguageSheet = true },
+                                        testTag = "studio_language_chip",
                                     )
                                     Spacer(Modifier.weight(1f))
                                     IconButton(
@@ -590,6 +609,24 @@ fun SwiftStudioScreen(
             onDismiss = { showRenameDialog = false },
             onConfirm = onRenameProject,
         )
+    }
+
+    if (showLanguageSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showLanguageSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            GlobalLanguagePickerSheet(
+                title = l10n.languageTitle,
+                subtitle = "Build apps & websites in ${activeLang.name} or any language",
+                selectedLanguage = appLanguage,
+                onSelect = { language ->
+                    onSelectAppLanguage(language)
+                    showLanguageSheet = false
+                },
+            )
+        }
     }
 }
 

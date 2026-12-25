@@ -65,6 +65,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.PasswordHealthSummary
 import com.example.data.extractDomain
 import com.example.data.local.SavedPasswordEntity
 import com.example.data.security.PasswordCrypto
@@ -74,6 +75,7 @@ import com.example.ui.components.SubScreenTopBar
 @Composable
 fun PasswordsScreen(
     passwords: List<SavedPasswordEntity>,
+    healthSummary: PasswordHealthSummary = PasswordHealthSummary(0, 0, 0, 0),
     prefillTitle: String?,
     prefillUrl: String?,
     onConsumePrefill: () -> Unit,
@@ -171,6 +173,41 @@ fun PasswordsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
+                }
+            }
+
+            if (healthSummary.totalCount > 0) {
+                val hasRisk = healthSummary.weakCount > 0 || healthSummary.reusedCount > 0
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("password_health_card"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (hasRisk) {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                    },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (hasRisk) {
+                                "Health Check: ${healthSummary.weakCount} weak • ${healthSummary.reusedCount} reused • ${healthSummary.strongCount} strong"
+                            } else {
+                                "Health Check: All ${healthSummary.strongCount} saved passwords look strong"
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (hasRisk) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                        )
+                    }
                 }
             }
 

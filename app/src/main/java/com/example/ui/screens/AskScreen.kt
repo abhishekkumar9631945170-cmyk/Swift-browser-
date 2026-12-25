@@ -97,6 +97,10 @@ import com.example.R
 import com.example.ai.AiStyle
 import com.example.ai.AnswerMessage
 import com.example.ai.AnswerMode
+import com.example.data.findWorldLanguage
+import com.example.data.localizedStringsFor
+import com.example.data.resolveWorldLocale
+import com.example.ui.components.GlobalLanguagePickerSheet
 import com.example.ui.components.SubScreenTopBar
 import com.example.ui.components.SwiftBrandMark
 import java.util.Locale
@@ -159,10 +163,12 @@ fun AskScreen(
     messages: List<AnswerMessage>,
     answerMode: AnswerMode,
     aiStyle: AiStyle,
+    appLanguage: String,
     isAnswering: Boolean,
     lastAskedQuery: String,
     onSelectMode: (AnswerMode) -> Unit,
     onSelectAiStyle: (AiStyle) -> Unit,
+    onSelectAppLanguage: (String) -> Unit,
     onAskQuestion: (String, Bitmap?) -> Unit,
     onOpenLens: () -> Unit,
     onOpenStudio: () -> Unit,
@@ -176,6 +182,9 @@ fun AskScreen(
     var input by remember { mutableStateOf("") }
     var attachedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var showStyleSheet by remember { mutableStateOf(false) }
+    var showLanguageSheet by remember { mutableStateOf(false) }
+    val activeLang = remember(appLanguage) { findWorldLanguage(appLanguage) }
+    val l10n = remember(appLanguage) { localizedStringsFor(appLanguage) }
     val listState = rememberLazyListState()
     var speakingMessageId by remember { mutableStateOf<String?>(null) }
 
@@ -183,10 +192,17 @@ fun AskScreen(
         var instance: TextToSpeech? = null
         instance = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                instance?.language = Locale.forLanguageTag("en-IN")
+                instance?.language = resolveWorldLocale(appLanguage)
             }
         }
         instance
+    }
+    LaunchedEffect(appLanguage) {
+        try {
+            tts.language = resolveWorldLocale(appLanguage)
+        } catch (_: Exception) {
+            // Keep default voice if pack unavailable
+        }
     }
     DisposableEffect(tts) {
         onDispose {
@@ -255,11 +271,19 @@ fun AskScreen(
             .imePadding(),
     ) {
         SubScreenTopBar(
-            title = stringResource(R.string.ask_title),
-            subtitle = "${aiStyle.label} mode • ${stringResource(R.string.ask_subtitle)}",
+            title = l10n.askAiTitle,
+            subtitle = "${activeLang.flag} ${activeLang.name} • ${aiStyle.label}",
             onBack = onBack,
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { showLanguageSheet = true },
+                        modifier = Modifier.testTag("ask_language_button"),
+                    ) {
+                        Text(
+                            text = activeLang.flag,
+                        )
+                    }
                     IconButton(
                         onClick = onOpenStudio,
                         modifier = Modifier.testTag("ask_open_studio_button"),
@@ -504,7 +528,7 @@ fun AskScreen(
                         ) {
                             if (input.isEmpty()) {
                                 Text(
-                                    text = stringResource(R.string.ask_input_hint),
+                                    text = l10n.askAiHint,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -624,6 +648,24 @@ fun AskScreen(
                     }
                 }
             }
+        }
+    }
+
+    if (showLanguageSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showLanguageSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            GlobalLanguagePickerSheet(
+                title = l10n.languageTitle,
+                subtitle = "Swift AI replies & speaks in your chosen language",
+                selectedLanguage = appLanguage,
+                onSelect = { language ->
+                    onSelectAppLanguage(language)
+                    showLanguageSheet = false
+                },
+            )
         }
     }
 
