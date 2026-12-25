@@ -7,6 +7,9 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -72,3 +75,28 @@ jobs:
           name: swift-browse-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Publish APK to GitHub Releases
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK_SRC="$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)"
+          if [ -z "$APK_SRC" ]; then
+            echo "Built APK not found" >&2
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$APK_SRC" dist/Swift-Browse.apk
+          TITLE="Swift Browse Latest (Build #${{ github.run_number }})"
+          NOTES="Direct APK download auto-built from commit ${{ github.sha }}."
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest dist/Swift-Browse.apk --clobber
+            gh release edit latest --latest --title "$TITLE" --notes "$NOTES"
+          else
+            gh release create latest dist/Swift-Browse.apk \
+              --latest \
+              --target "${{ github.sha }}" \
+              --title "$TITLE" \
+              --notes "$NOTES"
+          fi
