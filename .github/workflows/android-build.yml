@@ -49,77 +49,87 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Cache debug keystore
+      - name: Cache CI signing keystore
         uses: actions/cache@v4
         with:
-          path: debug.keystore
-          key: swift-browse-debug-keystore-v1
+          path: .ci-signing
+          key: swift-browse-release-keystore-v1
 
-      - name: Ensure debug keystore exists
+      - name: Prepare CI release signing keystore
         run: |
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
+          mkdir -p .ci-signing
+          if [ ! -f .ci-signing/upload.jks ] || [ ! -f .ci-signing/store.pass ]; then
+            rm -f .ci-signing/upload.jks .ci-signing/store.pass
+            PASS="$(openssl rand -hex 24)"
+            printf '%s' "$PASS" > .ci-signing/store.pass
+            chmod 600 .ci-signing/store.pass
+            keytool -genkeypair \
               -storetype PKCS12 \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
+              -keystore .ci-signing/upload.jks \
+              -storepass "$PASS" \
+              -alias upload \
+              -keypass "$PASS" \
               -keyalg RSA \
               -keysize 2048 \
               -sigalg SHA256withRSA \
               -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+              -dname "CN=Swift Browse,O=Swift Browse,C=IN"
           fi
+          PASS="$(cat .ci-signing/store.pass)"
+          echo "::add-mask::$PASS"
+          echo "KEYSTORE_PATH=$PWD/.ci-signing/upload.jks" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$PASS" >> "$GITHUB_ENV"
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+      - name: Build Release APK
+        run: ./gradlew :app:assembleRelease --stacktrace
 
-      - name: Sign (v1+v2+v3) and verify APK
+      - name: Align, sign (v2+v3), and verify Release APK
         run: |
           BT="$ANDROID_HOME/build-tools/37.0.0"
-          APK_SRC="$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)"
+          APK_SRC="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
           if [ -z "$APK_SRC" ]; then
-            echo "Built APK not found" >&2
+            echo "Built release APK not found" >&2
             exit 1
           fi
           mkdir -p dist
-          cp "$APK_SRC" dist/Swift-Browse-unsigned-check.apk
-          "$BT/zipalign" -f -P 16 4 dist/Swift-Browse-unsigned-check.apk dist/Swift-Browse.apk
+          "$BT/zipalign" -f -P 16 4 "$APK_SRC" dist/Swift-Browse-Release.apk
           "$BT/apksigner" sign \
-            --ks debug.keystore \
-            --ks-pass pass:android \
-            --ks-key-alias androiddebugkey \
-            --key-pass pass:android \
+            --ks "$KEYSTORE_PATH" \
+            --ks-pass env:STORE_PASSWORD \
+            --ks-key-alias upload \
+            --key-pass env:KEY_PASSWORD \
             --v1-signing-enabled true \
             --v2-signing-enabled true \
             --v3-signing-enabled true \
-            dist/Swift-Browse.apk
-          "$BT/zipalign" -c -P 16 4 dist/Swift-Browse.apk
-          "$BT/apksigner" verify --verbose --print-certs dist/Swift-Browse.apk
-          rm -f dist/Swift-Browse-unsigned-check.apk dist/Swift-Browse.apk.idsig
+            dist/Swift-Browse-Release.apk
+          "$BT/zipalign" -c -P 16 4 dist/Swift-Browse-Release.apk
+          "$BT/apksigner" verify --verbose --print-certs dist/Swift-Browse-Release.apk
+          "$BT/aapt2" dump badging dist/Swift-Browse-Release.apk | grep -E "package:|minSdk|targetSdk|debuggable|testOnly|launchable|native-code"
+          rm -f dist/Swift-Browse-Release.apk.idsig
 
-      - name: Upload Debug APK
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: swift-browse-debug-apk
-          path: dist/Swift-Browse.apk
+          name: swift-browse-release-apk
+          path: dist/Swift-Browse-Release.apk
           if-no-files-found: error
 
-      - name: Publish APK to GitHub Releases
+      - name: Publish Release APK to GitHub Releases
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TITLE="Swift Browse Latest (Build #${{ github.run_number }})"
-          NOTES="Direct APK download auto-built from commit ${{ github.sha }}."
+          NOTES="Direct non-debuggable Release APK (v2+v3 signed, 16KB aligned) auto-built from commit ${{ github.sha }}."
           if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest dist/Swift-Browse.apk --clobber
+            gh release upload latest dist/Swift-Browse-Release.apk --clobber
             gh release edit latest --latest --title "$TITLE" --notes "$NOTES"
           else
-            gh release create latest dist/Swift-Browse.apk \
+            gh release create latest dist/Swift-Browse-Release.apk \
               --latest \
               --target "${{ github.sha }}" \
               --title "$TITLE" \
